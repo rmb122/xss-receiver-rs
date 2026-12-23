@@ -7,13 +7,15 @@ use serde::{Deserialize, Serialize};
 use tokio::task;
 
 use crate::db;
+use crate::startup_config::Script;
 use crate::storage::{Storage, UserStorage};
 
 use super::DispatchRoute;
 use super::{
     ScriptCache, ScriptHttpClient,
     script_engine::{
-        create_module_context, evaluate_module_from_path, register_dns_vars_to_context,
+        ScriptSource, create_module_context, evaluate_module_from_path,
+        register_dns_vars_to_context,
     },
 };
 
@@ -86,7 +88,7 @@ impl DnsResponse {
         parse_response_code(&self.rcode)
     }
 
-    fn filter_for_query(&self, query_type: RecordType) -> Self {
+    pub(super) fn filter_for_query(&self, query_type: RecordType) -> Self {
         if query_type == RecordType::ANY {
             return self.clone();
         }
@@ -127,12 +129,14 @@ pub struct DnsRoute {
     pub(crate) handler: Box<dyn DnsRouteHandler>,
     pub(crate) priority: i32,
     pub(crate) write_log: bool,
+    pub(crate) webhook_id: Option<String>,
 }
 
 impl DnsRoute {
     pub fn transform(
         value: db::dns_route::model::DnsRoute,
         storage: &Storage,
+        script: &Script,
         cache: ScriptCache,
         http_client: ScriptHttpClient,
     ) -> anyhow::Result<Self> {
@@ -148,8 +152,8 @@ impl DnsRoute {
                 storage.user().absolute_path(&value.handler)?,
             )),
             db::dns_route::model::HandlerKind::SCRIPT => Box::new(ScriptDnsHandler::new(
-                storage.user().absolute_path(&value.handler)?,
-                value.timeout,
+                ScriptSource::File(storage.user().absolute_path(&value.handler)?),
+                script.execution_timeout(value.timeout),
                 storage.user().clone(),
                 cache,
                 http_client,
@@ -162,6 +166,7 @@ impl DnsRoute {
             handler,
             priority: value.priority,
             write_log: value.write_log,
+            webhook_id: None,
         })
     }
 }
@@ -208,23 +213,23 @@ impl DnsRouteHandler for StaticDnsHandler {
 }
 
 pub struct ScriptDnsHandler {
-    filename: String,
-    timeout: i32,
+    source: ScriptSource,
+    timeout: Duration,
     user_storage: UserStorage,
     cache: ScriptCache,
     http_client: ScriptHttpClient,
 }
 
 impl ScriptDnsHandler {
-    pub fn new<T: Into<String>>(
-        filename: T,
-        timeout: i32,
+    pub fn new(
+        source: ScriptSource,
+        timeout: Duration,
         user_storage: UserStorage,
         cache: ScriptCache,
         http_client: ScriptHttpClient,
     ) -> Self {
         Self {
-            filename: filename.into(),
+            source,
             timeout,
             user_storage,
             cache,
@@ -241,11 +246,10 @@ impl DnsRouteHandler for ScriptDnsHandler {
         &self,
         request: DnsRequest,
     ) -> anyhow::Result<(serde_json::Value, Option<DnsResponse>)> {
-        let filename = tokio::fs::canonicalize(&self.filename).await?;
-        let script = tokio::fs::read_to_string(&filename).await?;
         let timeout = self.timeout;
         let user_storage = self.user_storage.clone();
         let module_root = user_storage.absolute_path("")?;
+        let (script, filename) = self.source.load().await?;
         let cache = self.cache.clone();
         let http_client = self.http_client.clone();
         let query_type = request.query_type;
@@ -268,13 +272,8 @@ impl DnsRouteHandler for ScriptDnsHandler {
                         .map_err(|error| ScriptError::from_js(&ctx, error))
                     })
                     .await?;
-                let result = evaluate_module_from_path(
-                    &script,
-                    &filename,
-                    &context,
-                    Duration::from_millis(timeout.max(0) as u64),
-                )
-                .await?;
+                let result =
+                    evaluate_module_from_path(&script, &filename, &context, timeout).await?;
                 let response = response.borrow().clone();
                 Ok::<_, ScriptError>((result, response))
             })
@@ -387,11 +386,11 @@ mod tests {
     async fn scripted_alias_survives_address_queries() {
         let files = TempDnsFiles::new();
         let handler = ScriptDnsHandler::new(
-            files.write(
+            ScriptSource::File(files.write(
                 "alias.js",
                 r#"response.answer("CNAME", "target.example.", 120); export default null;"#,
-            ),
-            1000,
+            )),
+            Duration::from_secs(1),
             UserStorage::new(files.0.clone()),
             ScriptCache::new(&Default::default()),
             ScriptHttpClient::new(&Default::default()).unwrap(),

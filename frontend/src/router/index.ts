@@ -5,6 +5,7 @@ import HttpLogView from '@/views/HttpLogView.vue'
 import HttpRouteView from '@/views/HttpRouteView.vue'
 import DnsLogView from '@/views/DnsLogView.vue'
 import DnsRouteView from '@/views/DnsRouteView.vue'
+import WebhookView from '@/views/WebhookView.vue'
 import FileView from '@/views/FileView.vue'
 import SystemLogView from '@/views/SystemLogView.vue'
 import UserView from '@/views/UserView.vue'
@@ -38,6 +39,11 @@ const router = createRouter({
       path: '/dns-routes',
       name: 'dnsRoutes',
       component: DnsRouteView,
+    },
+    {
+      path: '/webhooks',
+      name: 'webhooks',
+      component: WebhookView,
     },
     {
       path: '/files',

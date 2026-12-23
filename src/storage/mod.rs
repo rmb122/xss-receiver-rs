@@ -3,11 +3,19 @@ mod temp;
 mod user;
 
 pub use log::LogStorage;
-pub use temp::TempStorage;
+pub use temp::{TempStorage, TemporaryFile};
 pub use user::{Entry, EntryKind, UserStorage};
 
 use std::fs;
 use std::path::PathBuf;
+
+fn open_regular_file(path: PathBuf) -> anyhow::Result<fs::File> {
+    // Opening a FIFO for reading can block before we get a handle to inspect.
+    anyhow::ensure!(fs::metadata(&path)?.is_file(), "expected a regular file");
+    let file = fs::File::open(path)?;
+    anyhow::ensure!(file.metadata()?.is_file(), "expected a regular file");
+    Ok(file)
+}
 
 /// Storage 主类，管理三种不同类型的存储
 pub struct Storage {

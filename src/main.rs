@@ -9,6 +9,7 @@ use crate::{
     controllers::Context, db::establish_db_connection, db::user::helper::create_init_admin_user,
 };
 
+mod cleanup;
 mod controllers;
 mod db;
 mod dispatcher;
@@ -122,5 +123,6 @@ async fn main() {
         std::process::exit(-1);
     }
 
+    tokio::spawn(cleanup::run(context));
     try_join_all(servers).await.unwrap();
 }

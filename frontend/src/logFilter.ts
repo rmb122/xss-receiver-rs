@@ -14,6 +14,7 @@ const commonFields: FilterField[] = [
   { name: 'client_port', type: 'integer', description: '客户端端口' },
   { name: 'location', type: 'text', description: '客户端位置' },
   { name: 'create_time', type: 'time', description: '创建时间, 未写偏移时使用浏览器时区' },
+  { name: 'webhook_id', type: 'text', description: 'Webhook ID', nullable: true },
   { name: 'error_log', type: 'text', description: '错误信息', nullable: true },
 ]
 

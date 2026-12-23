@@ -26,7 +26,8 @@ impl Resolver for StorageModuleLoader {
         name: &str,
         _: Option<ImportAttributes<'js>>,
     ) -> Result<String> {
-        let path = if name.starts_with("./") || name.starts_with("../") {
+        let relative = name.starts_with("./") || name.starts_with("../");
+        let path = if relative && base != super::INLINE_ENTRY {
             Path::new(base).parent().unwrap_or(&self.root).join(name)
         } else {
             self.root.join(name)

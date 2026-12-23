@@ -68,6 +68,7 @@
                   <JsonHighlight
                     :data="{
                       id: item.id,
+                      webhook_id: item.webhook_id,
                       client_ip: item.client_ip,
                       client_port: item.client_port,
                       location: item.location,
@@ -105,7 +106,6 @@
 </template>
 
 <script setup lang="ts">
-import { ref } from 'vue'
 import type { DataTableHeader } from 'vuetify'
 import { getDnsLogs } from '@/api/dnsLog'
 import type { DnsLog } from '@/types/dnsLog'
@@ -147,8 +147,6 @@ const headers: DataTableHeader[] = [
   { title: '域名', key: 'query_name', sortable: false },
 ]
 
-const filterVisible = ref(false)
-
 const {
   logs,
   total,
@@ -157,6 +155,7 @@ const {
   loading,
   expanded,
   autoRefresh,
+  filterVisible,
   filterInput,
   filterError,
   loadError,

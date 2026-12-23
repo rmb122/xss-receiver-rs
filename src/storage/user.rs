@@ -38,7 +38,7 @@ impl UserStorage {
 
     /// Resolve a storage-relative path, rejecting `.` and `..` segments.
     /// An empty path refers to the storage root.
-    fn resolve(&self, path: &str) -> anyhow::Result<PathBuf> {
+    pub(crate) fn resolve(&self, path: &str) -> anyhow::Result<PathBuf> {
         let mut result = self.path.clone();
         if path.is_empty() {
             return Ok(result);
@@ -212,16 +212,14 @@ impl UserStorage {
         Ok(f)
     }
 
+    pub fn open_regular(&self, path: &str) -> anyhow::Result<File> {
+        super::open_regular_file(self.resolve(path)?)
+    }
+
     /// 一次性读取文件
     pub fn read(&self, path: &str) -> anyhow::Result<Vec<u8>> {
         let abs = self.resolve(path)?;
         Ok(fs::read(abs)?)
-    }
-
-    /// 获取文件元数据
-    pub fn metadata(&self, path: &str) -> anyhow::Result<fs::Metadata> {
-        let abs = self.resolve(path)?;
-        Ok(fs::metadata(abs)?)
     }
 
     /// 写入文件（若父目录不存在则报错）

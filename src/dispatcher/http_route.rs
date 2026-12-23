@@ -9,14 +9,16 @@ use tokio::task;
 use tokio_util::io::ReaderStream;
 
 use crate::db;
-use crate::storage::{Storage, UserStorage};
+use crate::startup_config::Script;
+use crate::storage::{Storage, TempStorage, UserStorage};
 use crate::utils::parsed_request::ParsedRequest;
 
 use super::DispatchRoute;
 use super::{
     ScriptCache, ScriptHttpClient,
     script_engine::{
-        create_module_context, evaluate_module_from_path, register_http_vars_to_context,
+        ScriptSource, create_module_context, evaluate_module_from_path,
+        http_response::ResponseBody, register_http_vars_to_context,
     },
 };
 
@@ -34,12 +36,14 @@ pub struct HttpRoute {
     pub(crate) handler: Box<dyn HttpRouteHandler>,
     pub(crate) priority: i32,
     pub(crate) write_log: bool,
+    pub(crate) webhook_id: Option<String>,
 }
 
 impl HttpRoute {
     pub fn transform(
         value: db::http_route::model::HttpRoute,
         storage: &Storage,
+        script: &Script,
         cache: ScriptCache,
         http_client: ScriptHttpClient,
     ) -> anyhow::Result<Self> {
@@ -58,9 +62,10 @@ impl HttpRoute {
                 Box::new(StaticHttpHandler::new(filename))
             }
             db::http_route::model::HandlerKind::SCRIPT => Box::new(ScriptHttpHandler::new(
-                filename,
-                value.timeout,
+                ScriptSource::File(filename),
+                script.execution_timeout(value.timeout),
                 storage.user().clone(),
+                storage.temp().clone(),
                 cache,
                 http_client,
             )),
@@ -72,6 +77,7 @@ impl HttpRoute {
             handler: handler,
             priority: value.priority,
             write_log: value.write_log,
+            webhook_id: None,
         });
     }
 }
@@ -120,25 +126,28 @@ impl HttpRouteHandler for StaticHttpHandler {
 }
 
 pub struct ScriptHttpHandler {
-    filename: String,
-    timeout: i32,
+    source: ScriptSource,
+    timeout: Duration,
     user_storage: UserStorage,
+    temp_storage: TempStorage,
     cache: ScriptCache,
     http_client: ScriptHttpClient,
 }
 
 impl ScriptHttpHandler {
-    pub fn new<T: Into<String>>(
-        filename: T,
-        timeout: i32,
+    pub fn new(
+        source: ScriptSource,
+        timeout: Duration,
         user_storage: UserStorage,
+        temp_storage: TempStorage,
         cache: ScriptCache,
         http_client: ScriptHttpClient,
     ) -> Self {
         return Self {
-            filename: filename.into(),
+            source,
             timeout,
             user_storage,
+            temp_storage,
             cache,
             http_client,
         };
@@ -154,12 +163,11 @@ impl HttpRouteHandler for ScriptHttpHandler {
         request: ParsedRequest,
         response_headers: HeaderMap,
     ) -> anyhow::Result<(serde_json::Value, Response<Body>)> {
-        // Reload the entry source for every request.
-        let filename = tokio::fs::canonicalize(&self.filename).await?;
-        let script = tokio::fs::read_to_string(&filename).await?;
         let timeout = self.timeout;
         let user_storage = self.user_storage.clone();
+        let temp_storage = self.temp_storage.clone();
         let module_root = user_storage.absolute_path("")?;
+        let (script, filename) = self.source.load().await?;
         let cache = self.cache.clone();
         let http_client = self.http_client.clone();
 
@@ -176,34 +184,31 @@ impl HttpRouteHandler for ScriptHttpHandler {
                             &request,
                             response_headers,
                             user_storage,
+                            temp_storage,
                             cache,
                             http_client,
                         )
                         .map_err(|error| ScriptError::from_js(&ctx, error))
                     })
                     .await?;
-                let result = evaluate_module_from_path(
-                    &script,
-                    &filename,
-                    &context,
-                    Duration::from_millis(timeout.max(0) as u64),
-                )
-                .await?;
-                let response = response.borrow().clone();
+                let result =
+                    evaluate_module_from_path(&script, &filename, &context, timeout).await?;
+                let response = std::mem::take(&mut *response.borrow_mut());
                 Ok::<_, ScriptError>((result, response))
             })
         })
         .await??;
 
         let builder = Response::builder().status(response.status_code);
-        let mut axum_response = match response.body_file {
-            Some(body_file) => {
+        let mut axum_response = match response.body {
+            ResponseBody::File(body_file) => {
                 builder.body(Body::from_stream(ReaderStream::with_capacity(
-                    tokio::fs::File::open(&body_file).await?,
+                    tokio::fs::File::from_std(body_file),
                     10240, // 1M
                 )))?
             }
-            None => builder.body(Body::from(response.body))?,
+            ResponseBody::Bytes(bytes) => builder.body(Body::from(bytes))?,
+            ResponseBody::Empty => builder.body(Body::empty())?,
         };
         *axum_response.headers_mut() = response.headers;
 

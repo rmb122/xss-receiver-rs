@@ -7,28 +7,35 @@ use rquickjs::{
     object::Property,
 };
 
-use crate::storage::UserStorage;
+use crate::storage::{TempStorage, UserStorage};
 
 use super::helpers::{check_argument_count, ensure_exists, read_u8_array_from_js_value};
 
-#[derive(Clone)]
+#[derive(Default)]
+pub enum ResponseBody {
+    #[default]
+    Empty,
+    Bytes(Vec<u8>),
+    File(std::fs::File),
+}
+
+#[derive(Default)]
 pub struct HttpResponse {
     pub status_code: u16,
     pub headers: HeaderMap,
-    pub body_file: Option<String>,
-    pub body: Vec<u8>,
+    pub body: ResponseBody,
 }
 
 pub fn register_response_to_context<'js>(
     ctx: &Ctx<'js>,
     storage: UserStorage,
+    temp: TempStorage,
     headers: HeaderMap,
 ) -> Result<Rc<RefCell<HttpResponse>>> {
     let response = Rc::new(RefCell::new(HttpResponse {
         status_code: 200,
         headers,
-        body_file: None,
-        body: Vec::new(),
+        body: ResponseBody::Empty,
     }));
     let object = Object::new(ctx.clone())?;
 
@@ -39,59 +46,48 @@ pub fn register_response_to_context<'js>(
             check_argument_count(&args, 1, &ctx)?;
             let data = read_u8_array_from_js_value(&args[0], &ctx)?;
             let mut response = shared.borrow_mut();
-            if response.body_file.is_some() {
-                return Err(Exception::throw_message(
-                    &ctx,
-                    "response.send() is mutually exclusive with sendFile()",
-                ));
+            match &mut response.body {
+                ResponseBody::Empty => response.body = ResponseBody::Bytes(data),
+                ResponseBody::Bytes(body) => body.extend(data),
+                ResponseBody::File(_) => {
+                    return Err(Exception::throw_message(
+                        &ctx,
+                        "response.send() cannot be combined with a file response",
+                    ));
+                }
             }
-            response.body.extend(data);
             Ok(())
         })?,
     )?;
 
-    let shared = response.clone();
-    object.set(
-        "sendFile",
-        Function::new(ctx.clone(), move |ctx: Ctx<'js>, args: Rest<Value<'js>>| {
-            check_argument_count(&args, 1, &ctx)?;
-            let path = ensure_exists(args[0].as_string(), "argument 0 must be a string", &ctx)?
-                .to_string()?;
-            let abs_path = storage.absolute_path(&path).map_err(|error| {
-                Exception::throw_message(
-                    &ctx,
-                    &format!("response.sendFile() invalid path: {error}"),
-                )
-            })?;
-            let metadata = storage.metadata(&path).map_err(|error| {
-                Exception::throw_message(
-                    &ctx,
-                    &format!("response.sendFile() cannot access file: {error}"),
-                )
-            })?;
-            if !metadata.is_file() {
-                return Err(Exception::throw_message(
-                    &ctx,
-                    "response.sendFile() path is not a regular file",
-                ));
-            }
-            let mut response = shared.borrow_mut();
-            if response.body_file.is_some() {
-                return Err(Exception::throw_message(
-                    &ctx,
-                    "response.sendFile() can only be called once",
-                ));
-            }
-            if !response.body.is_empty() {
-                return Err(Exception::throw_message(
-                    &ctx,
-                    "response.sendFile() is mutually exclusive with send()",
-                ));
-            }
-            response.body_file = Some(abs_path);
-            Ok(())
-        })?,
-    )?;
+    for method in ["sendFile", "sendTempFile"] {
+        let shared = response.clone();
+        let storage = storage.clone();
+        let temp = temp.clone();
+        object.set(
+            method,
+            Function::new(ctx.clone(), move |ctx: Ctx<'js>, args: Rest<Value<'js>>| {
+                check_argument_count(&args, 1, &ctx)?;
+                let name = ensure_exists(args[0].as_string(), "argument 0 must be a string", &ctx)?
+                    .to_string()?;
+                let mut response = shared.borrow_mut();
+                if !matches!(response.body, ResponseBody::Empty) {
+                    return Err(Exception::throw_message(&ctx, "response body already set"));
+                }
+                // Open here so expiry cleanup cannot remove the file between validation and streaming.
+                let file = if method == "sendTempFile" {
+                    temp.open(&name)
+                } else {
+                    storage.open_regular(&name)
+                }
+                .map_err(|error| {
+                    Exception::throw_message(&ctx, &format!("response.{method}() failed: {error}"))
+                })?;
+                response.body = ResponseBody::File(file);
+                Ok(())
+            })?,
+        )?;
+    }
 
     let shared = response.clone();
     object.set(
@@ -200,14 +196,14 @@ mod tests {
     use axum::http::HeaderMap;
     use rquickjs::{Context, Runtime};
 
-    use super::register_response_to_context;
+    use super::{ResponseBody, register_response_to_context};
     use crate::{
         dispatcher::script_engine::{
             cache::{ScriptCache, register_cache_to_context},
             storage::register_storage_to_context,
             utils::register_utils_to_context,
         },
-        storage::UserStorage,
+        storage::{TempStorage, UserStorage},
     };
 
     #[test]
@@ -218,6 +214,7 @@ mod tests {
             let response = register_response_to_context(
                 &ctx,
                 UserStorage::new(std::env::temp_dir()),
+                TempStorage::new(std::env::temp_dir()),
                 HeaderMap::new(),
             )
             .unwrap();
@@ -252,6 +249,7 @@ mod tests {
                 register_response_to_context(
                     &ctx,
                     UserStorage::new(std::env::temp_dir()),
+                    TempStorage::new(std::env::temp_dir()),
                     HeaderMap::new(),
                 )?;
                 let client = ScriptHttpClient::new(&crate::startup_config::ScriptHttp {
@@ -294,8 +292,13 @@ mod tests {
         let runtime = Runtime::new().unwrap();
         let context = Context::full(&runtime).unwrap();
         context.with(|ctx| {
-            let response =
-                register_response_to_context(&ctx, storage.clone(), HeaderMap::new()).unwrap();
+            let response = register_response_to_context(
+                &ctx,
+                storage.clone(),
+                TempStorage::new(root.join("temp")),
+                HeaderMap::new(),
+            )
+            .unwrap();
             register_storage_to_context(&ctx, storage).unwrap();
             register_utils_to_context(&ctx).unwrap();
             register_cache_to_context(
@@ -332,7 +335,9 @@ mod tests {
                 .unwrap();
             assert_eq!(encoded, "WkJD");
             let response = response.borrow();
-            assert_eq!(response.body, b"ABC!ZBC hello");
+            assert!(
+                matches!(&response.body, ResponseBody::Bytes(bytes) if bytes == b"ABC!ZBC hello")
+            );
             assert_eq!(response.status_code, 201);
             assert_eq!(
                 response
@@ -347,6 +352,39 @@ mod tests {
     }
 
     #[test]
+    fn temporary_file_response_survives_cleanup_and_excludes_other_body_writes() {
+        let root =
+            std::env::temp_dir().join(format!("xss-temp-response-{}", rand::random::<u64>()));
+        fs::create_dir_all(&root).unwrap();
+        let temp = TempStorage::new(root.clone());
+        let chunk = temp.save(&[0xff, 0x00]).unwrap();
+        let file = temp
+            .merge_temp(&[chunk], chrono::TimeDelta::hours(1))
+            .unwrap();
+        let runtime = Runtime::new().unwrap();
+        let context = Context::full(&runtime).unwrap();
+        context.with(|ctx| {
+            let response = register_response_to_context(
+                &ctx, UserStorage::new(root.join("user")), temp, HeaderMap::new()
+            ).unwrap();
+            ctx.globals().set("id", file.file_id).unwrap();
+            let excluded: bool = ctx.eval(r#"
+                response.sendTempFile(id);
+                [() => response.send("text"), () => response.sendTempFile(id), () => response.sendFile("x")]
+                    .every(write => { try { write(); return false } catch (_) { return true } });
+            "#).unwrap();
+            assert!(excluded);
+            fs::remove_dir_all(&root).unwrap();
+            let ResponseBody::File(file) = &response.borrow().body else {
+                panic!("expected an open temporary file");
+            };
+            let mut bytes = Vec::new();
+            std::io::copy(&mut &*file, &mut bytes).unwrap();
+            assert_eq!(bytes, [0xff, 0x00]);
+        });
+    }
+
+    #[test]
     fn send_file_validates_paths_and_excludes_body_writes() {
         let root = std::env::temp_dir().join(format!("xss-send-file-{}", rand::random::<u64>()));
         fs::create_dir_all(&root).unwrap();
@@ -355,8 +393,13 @@ mod tests {
         let runtime = Runtime::new().unwrap();
         let context = Context::full(&runtime).unwrap();
         context.with(|ctx| {
-            let response =
-                register_response_to_context(&ctx, storage.clone(), HeaderMap::new()).unwrap();
+            let response = register_response_to_context(
+                &ctx,
+                storage.clone(),
+                TempStorage::new(root.join("temp")),
+                HeaderMap::new(),
+            )
+            .unwrap();
             let errors: i32 = ctx
                 .eval(
                     r#"
@@ -372,15 +415,20 @@ mod tests {
                 )
                 .unwrap();
             assert_eq!(errors, 5);
-            assert_eq!(
-                response.borrow().body_file.as_deref(),
-                root.join("body").to_str()
-            );
-            assert!(response.borrow().body.is_empty());
+            let ResponseBody::File(file) = &response.borrow().body else {
+                panic!("expected a file response");
+            };
+            assert_eq!(std::io::read_to_string(file).unwrap(), "file content");
         });
         let context = Context::full(&runtime).unwrap();
         context.with(|ctx| {
-            let response = register_response_to_context(&ctx, storage, HeaderMap::new()).unwrap();
+            let response = register_response_to_context(
+                &ctx,
+                storage,
+                TempStorage::new(root.join("temp")),
+                HeaderMap::new(),
+            )
+            .unwrap();
             let rejected: bool = ctx
                 .eval(
                     r#"
@@ -392,8 +440,9 @@ mod tests {
                 )
                 .unwrap();
             assert!(rejected);
-            assert!(response.borrow().body_file.is_none());
-            assert_eq!(response.borrow().body, b"text");
+            assert!(
+                matches!(&response.borrow().body, ResponseBody::Bytes(bytes) if bytes == b"text")
+            );
         });
         fs::remove_dir_all(root).unwrap();
     }

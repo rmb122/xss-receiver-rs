@@ -14,8 +14,7 @@ use crate::db::dns_route::{
     },
     model::{DnsRoute, HandlerKind, NewDnsRoute, PatternKind},
 };
-use crate::dispatcher::{self, DnsDispatcher, ScriptCache, ScriptHttpClient};
-use crate::storage::Storage;
+use crate::dispatcher::{self, DnsDispatcher};
 use crate::{Context, controllers::AppError, utils::response::Response};
 
 #[derive(Deserialize, utoipa::ToSchema)]
@@ -23,7 +22,9 @@ pub struct CreateDnsRouteRequest {
     pattern_kind: PatternKind,
     pattern: String,
     priority: i32,
-    timeout: i32,
+    /// Script timeout in milliseconds. Omit for the server default.
+    #[schema(minimum = 1)]
+    timeout: Option<i32>,
     catalog: String,
     handler_kind: HandlerKind,
     handler: String,
@@ -42,7 +43,9 @@ pub struct UpdateDnsRouteRequest {
     pattern_kind: PatternKind,
     pattern: String,
     priority: i32,
-    timeout: i32,
+    /// Script timeout in milliseconds. Omit for the server default.
+    #[schema(minimum = 1)]
+    timeout: Option<i32>,
     catalog: String,
     handler_kind: HandlerKind,
     handler: String,
@@ -64,9 +67,7 @@ pub struct ModifyRequest {
 
 pub async fn compile_dns_routes(
     conn: &mut AsyncPgConnection,
-    storage: &Storage,
-    cache: ScriptCache,
-    http_client: ScriptHttpClient,
+    ctx: &Context,
     modify: ModifyRequest,
 ) -> anyhow::Result<DnsDispatcher> {
     let mut routes = match modify.kind {
@@ -104,8 +105,14 @@ pub async fn compile_dns_routes(
     DnsDispatcher::new(
         routes
             .into_iter()
-            .map(|x| {
-                dispatcher::DnsRoute::transform(x, storage, cache.clone(), http_client.clone())
+            .map(|route| {
+                dispatcher::DnsRoute::transform(
+                    route,
+                    &ctx.storage,
+                    &ctx.config.script,
+                    ctx.script_cache.clone(),
+                    ctx.script_http_client.clone(),
+                )
             })
             .collect::<anyhow::Result<Vec<_>>>()?,
     )
@@ -128,7 +135,7 @@ pub async fn create_dns_route(
         pattern_kind: request.pattern_kind,
         pattern: request.pattern,
         priority: request.priority,
-        timeout: request.timeout,
+        timeout: ctx.config.script.timeout_for_storage(request.timeout)?,
         catalog: request.catalog,
         handler_kind: request.handler_kind,
         handler: request.handler,
@@ -140,9 +147,7 @@ pub async fn create_dns_route(
     let mut conn = ctx.db_conn().await?;
     let new_dispatcher = compile_dns_routes(
         &mut conn,
-        &ctx.storage,
-        ctx.script_cache.clone(),
-        ctx.script_http_client.clone(),
+        &ctx,
         ModifyRequest {
             kind: ModifyKind::NEW,
             route_id: 0,
@@ -167,9 +172,7 @@ pub async fn delete_dns_route(
     let mut conn = ctx.db_conn().await?;
     let new_dispatcher = compile_dns_routes(
         &mut conn,
-        &ctx.storage,
-        ctx.script_cache.clone(),
-        ctx.script_http_client.clone(),
+        &ctx,
         ModifyRequest {
             kind: ModifyKind::DELETE,
             route_id: request.route_id,
@@ -210,7 +213,7 @@ pub async fn update_dns_route(
         pattern_kind: request.pattern_kind,
         pattern: request.pattern,
         priority: request.priority,
-        timeout: request.timeout,
+        timeout: ctx.config.script.timeout_for_storage(request.timeout)?,
         catalog: request.catalog,
         handler_kind: request.handler_kind,
         handler: request.handler,
@@ -222,9 +225,7 @@ pub async fn update_dns_route(
     let mut conn = ctx.db_conn().await?;
     let new_dispatcher = compile_dns_routes(
         &mut conn,
-        &ctx.storage,
-        ctx.script_cache.clone(),
-        ctx.script_http_client.clone(),
+        &ctx,
         ModifyRequest {
             kind: ModifyKind::REPLACE,
             route_id: request.route_id,

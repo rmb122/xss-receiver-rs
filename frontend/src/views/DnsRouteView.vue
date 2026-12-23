@@ -66,7 +66,7 @@
           </tr>
         </template>
 
-        <template #item.timeout="{ item }">{{ item.timeout }} ms</template>
+        <template #item.timeout="{ item }">{{ formatScriptTimeout(item) }}</template>
 
         <template #item.write_log="{ item }">
           <v-icon>{{ item.write_log ? 'mdi-check' : 'mdi-close' }}</v-icon>
@@ -141,12 +141,11 @@
             required
             hint="匹配多个路由时, 将会使用优先级较大的"
           />
-          <v-text-field
-            v-model.number="form.timeout"
-            label="超时 (ms)"
-            type="number"
-            variant="outlined"
-            density="compact"
+          <DurationField
+            v-if="form.handler_kind === 'SCRIPT'"
+            ref="timeoutField"
+            v-model="form.timeout"
+            kind="timeout"
             class="mb-2"
           />
           <v-combobox
@@ -170,7 +169,13 @@
         <v-card-actions>
           <v-spacer />
           <v-btn variant="text" @click="dialogVisible = false">取消</v-btn>
-          <v-btn color="primary" variant="flat" :loading="saving" @click="handleSave">
+          <v-btn
+            color="primary"
+            variant="flat"
+            :loading="saving"
+            :disabled="timeoutField?.invalid"
+            @click="handleSave"
+          >
             {{ isEditing ? '保存' : '创建' }}
           </v-btn>
         </v-card-actions>
@@ -198,11 +203,13 @@ import { getAllDnsRoutes, createDnsRoute, updateDnsRoute, deleteDnsRoute } from 
 import { listAll } from '@/api/file'
 import { showSuccessToast } from '@/utils/toast'
 import { formatTime } from '@/utils/format'
+import { formatScriptTimeout } from '@/utils/duration'
 import { expandAllGroups } from '@/utils/table'
 import { useHandlerFileEditor } from '@/composables/useHandlerFileEditor'
 import ConfirmDialog from '@/components/ConfirmDialog.vue'
+import DurationField from '@/components/DurationField.vue'
 import FileEditorDialog from '@/components/file/FileEditorDialog.vue'
-import type { DnsRoute, HandlerKind, PatternKind } from '@/types/dnsRoute'
+import type { CreateDnsRouteRequest, DnsRoute, HandlerKind, PatternKind } from '@/types/dnsRoute'
 import type { DataTableHeader } from 'vuetify'
 import type { Group } from 'vuetify/lib/components/VDataTable/composables/group.mjs'
 
@@ -220,6 +227,7 @@ const editingId = ref<number | null>(null)
 const handlerOptions = ref<string[]>([])
 const handlerLoading = ref(false)
 const confirmDialog = ref<InstanceType<typeof ConfirmDialog>>()
+const timeoutField = ref<InstanceType<typeof DurationField>>()
 const groupByEnabled = useStorage(ROUTE_GROUP_BY_KEY, true, undefined, {
   listenToStorageChanges: false,
 })
@@ -273,13 +281,12 @@ const catalogOptions = computed(() => {
   return [...new Set(catalogs)].sort()
 })
 
-const form = ref({
-  pattern_kind: 'PLAIN' as PatternKind,
+const form = ref<CreateDnsRouteRequest>({
+  pattern_kind: 'PLAIN',
   pattern: '',
   priority: 0,
-  timeout: 8000,
   catalog: '',
-  handler_kind: 'STATIC' as HandlerKind,
+  handler_kind: 'STATIC',
   handler: '',
   write_log: true,
   comment: '',
@@ -290,7 +297,6 @@ function resetForm() {
     pattern_kind: 'PLAIN',
     pattern: '',
     priority: 0,
-    timeout: 8000,
     catalog: '',
     handler_kind: 'STATIC',
     handler: '',
@@ -344,7 +350,7 @@ function openEditDialog(route: DnsRoute) {
     pattern_kind: route.pattern_kind,
     pattern: route.pattern,
     priority: route.priority,
-    timeout: route.timeout,
+    timeout: route.timeout || undefined,
     catalog: route.catalog,
     handler_kind: route.handler_kind,
     handler: route.handler,
@@ -360,6 +366,7 @@ async function handleSave() {
   try {
     const payload = {
       ...form.value,
+      timeout: form.value.handler_kind === 'SCRIPT' ? form.value.timeout : undefined,
       catalog: form.value.catalog ?? '',
       handler: form.value.handler ?? '',
     }

@@ -147,6 +147,8 @@ interface HttpRequest {
 interface HttpResponse {
   send(data: string | Uint8Array): void;
   sendFile(path: string): void;
+  /** Stream a temporary file returned by /file/merge/temp. */
+  sendTempFile(id: string): void;
   /** Sets an integer status code from 100 to 999 and returns response for chaining. Invalid types throw TypeError; invalid numbers throw RangeError. */
   setStatus(code: number): HttpResponse;
   /** Replaces all values, ignoring ASCII case in the name, and returns response for chaining. Default CORS and cache headers are set before the script runs. Invalid names or values throw TypeError without partially replacing the header. */

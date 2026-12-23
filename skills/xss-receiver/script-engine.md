@@ -1,27 +1,32 @@
 # Script engine API reference
 
-A `SCRIPT` route runs a JavaScript file when a request arrives (`.hjs` = HTTP, `.djs` = DNS).
-Scripts run in QuickJS-NG through rquickjs; a fresh context is created per request.
-`request` / `response` differ by scenario; `storage` / `cache` and the global helper
-functions are shared by both HTTP and DNS scripts.
+For a webhook, pass JavaScript source directly in the `handler` field with `handler_kind` set to
+`SCRIPT`. Persistent routes use a file path (`.hjs` for HTTP, `.djs` for DNS). Scripts run in a
+fresh QuickJS-NG context through rquickjs for each request. `request` / `response` differ by
+scenario; `storage` / `cache` and the global helper functions are shared by both HTTP and DNS
+scripts.
 
 ## Execution model
 
-- Each `.hjs` / `.djs` file is an ES module (and therefore runs in strict mode).
+- Webhook entry imports resolve from the user storage root. The same globals apply as for
+  file-backed handlers.
+- Inline scripts and script files run as ES modules in strict mode.
 - Top-level `await` is supported.
-- The route's `timeout` (milliseconds) covers synchronous JavaScript execution and asynchronous waits.
-  The engine periodically checks the deadline, interrupting synchronous infinite loops, including
-  loops after `await`; a timer cancels asynchronous waits. This is not a hard real-time guarantee:
-  synchronous Rust operations such as file I/O and native engine operations such as parsing must
-  return or reach another interrupt check before the timeout can be handled. Timeout errors are
-  recorded when route logging is enabled.
-- The module's `export default` value is serialized to JSON and written to that request
-  log's `extra_info` field. If it is omitted, `extra_info` is `null`.
+- Webhooks and persistent routes share `script.default_timeout` (8000 ms) and `script.max_timeout`
+  (30000 ms). Both settings are configurable. A handler's `timeout` covers synchronous JavaScript
+  execution and asynchronous waits, including outbound HTTP requests. A request's own `timeout`
+  cannot extend the script deadline.
+- The engine periodically checks the deadline and interrupts infinite loops, including loops after
+  `await`. A timer cancels asynchronous waits. Synchronous Rust operations such as file I/O and
+  native engine operations such as parsing must return or reach another interrupt check before the
+  engine can handle a timeout. With logging enabled, `error_log` records
+  `js running failed: script running timeout`.
+- The module's `export default` value is serialized to JSON and written to that request log's
+  `extra_info` field. If it is omitted, `extra_info` is `null`.
 - A thrown exception is recorded in the log's `error_log` field.
-- The engine is a standalone JS runtime: there is no Node.js or `require`. Static `import`
-  and dynamic `import()` can load ESM files from user storage. There is no browser-global
-  `fetch`; use the server-side `http` object below. Other filesystem access is available
-  only through `storage`.
+- The engine is a standalone JS runtime: there is no Node.js or `require`. Static `import` and
+  dynamic `import()` can load ESM files from user storage. There is no browser-global `fetch`; use
+  the server-side `http` object below. Other filesystem access is available only through `storage`.
 
 ## Module imports
 
@@ -30,21 +35,21 @@ import { normalize } from './lib/normalize.hjs'
 const shared = await import('shared/utils.js')
 ```
 
-- `./` and `../` resolve relative to the importing module. Other specifiers resolve from
-  the user-storage root. Normalized paths cannot escape that root.
+- `./` and `../` resolve relative to the importing module. Other specifiers resolve from the
+  user-storage root. Normalized paths cannot escape that root.
 - Specify the exact filename. There is no automatic `.js` suffix or `index.js` lookup.
-- Every imported file is parsed as UTF-8 ESM JavaScript, regardless of extension. JSON,
-  npm / Node, and URL modules are unsupported.
-- All modules use the entry route's context. An HTTP entry gives imported `.js`, `.hjs`,
-  or `.djs` files HTTP globals; a DNS entry gives them DNS globals. Extensions only control
-  the admin editor's per-file hints, so prefer `.js` for context-neutral shared modules.
+- Every imported file is parsed as UTF-8 ESM JavaScript, regardless of extension. JSON, npm / Node,
+  and URL modules are unsupported.
+- All modules use the entry route's context. An HTTP entry gives imported `.js`, `.hjs`, or `.djs`
+  files HTTP globals; a DNS entry gives them DNS globals. Extensions only control the admin editor's
+  per-file hints, so prefer `.js` for context-neutral shared modules.
 - A module runs once per request and is reread in the next request. Only the entry module's
   `export default` is stored in the request log.
 
 ## Shared: `storage`
 
-Operates on the platform file store (path-checked; traversal outside the store is rejected).
-Paths are relative to the storage root and use `/` separators.
+Operates on the platform file store (path-checked; traversal outside the store is rejected). Paths
+are relative to the storage root and use `/` separators.
 
 ```ts
 type EntryKind = 'file' | 'directory'
@@ -68,8 +73,8 @@ storage.exists(path: string): boolean
 
 ## Shared: `cache`
 
-Process-wide shared key/value cache (HTTP and DNS scripts share the same cache).
-Value types: `string | boolean | number | Uint8Array`.
+Process-wide shared key/value cache (HTTP and DNS scripts share the same cache). Value types:
+`string | boolean | number | Uint8Array`.
 
 ```ts
 type CacheValue = string | boolean | number | Uint8Array
@@ -77,20 +82,21 @@ type CacheValue = string | boolean | number | Uint8Array
 cache.set(key: string, value: CacheValue, ttl?: number): void  // ttl in seconds
 cache.get(key: string): CacheValue | undefined
 cache.delete(key: string): boolean                             // true if key existed
-cache.incr(key: string, delta?: number, ttl?: number): number  // atomic; returns new value, delta defaults to 1
+// atomic; returns new value, delta defaults to 1
+cache.incr(key: string, delta?: number, ttl?: number): number
 ```
 
 Constraints:
 
-- `ttl` must be > 0 and not greater than the server's configured max TTL (default 3600s);
-  if omitted, the max TTL is used.
+- `ttl` must be > 0 and not greater than the server's configured max TTL (default 3600s); if
+  omitted, the max TTL is used.
 - `key length + value size` must not exceed the server's configured max entry size.
 - `incr` errors if the existing cached value is not a number.
 
 ## Shared: `http`
 
-Server-side outbound HTTP client, available to both HTTP and DNS scripts. All methods return
-a Promise and buffer the complete response body before resolving.
+Server-side outbound HTTP client, available to both HTTP and DNS scripts. All methods return a
+Promise and buffer the complete response body before resolving.
 
 ```ts
 interface HttpRequestOptions {
@@ -123,17 +129,17 @@ http.head(url: string, options?: HttpMethodOptions): Promise<HttpClientResponse>
 ```
 
 - Bodies are raw strings or bytes; JSON is not encoded automatically.
-- `body`, `text()`, and `json()` are repeatable because the response is buffered. `json()`
-  throws a `SyntaxError` when the body is not valid JSON.
-- HTTP error statuses such as 404 and 500 resolve normally. Validation, DNS, connection,
-  TLS, timeout, redirect, and response-size failures reject the Promise.
+- `body`, `text()`, and `json()` are repeatable because the response is buffered. `json()` throws a
+  `SyntaxError` when the body is not valid JSON.
+- HTTP error statuses such as 404 and 500 resolve normally. Validation, DNS, connection, TLS,
+  timeout, redirect, and response-size failures reject the Promise.
 - Request-level `timeout`, `maxResponseSize`, and `maxRedirects` may only reduce the server's
   configured limits. `maxRedirects: 0` disables redirect following.
-- TLS certificate validation is enabled by default. `tlsVerify: false` disables it for that
-  request and should only be used deliberately.
-- Private, loopback, link-local, CGNAT, cloud-metadata, and other non-public targets are
-  blocked by default. The policy is enforced on literal IPs, DNS results, and every redirect.
-  A server administrator can opt in with `script.http.allow_private_network = true`.
+- TLS certificate validation is enabled by default. `tlsVerify: false` disables it for that request
+  and should only be used deliberately.
+- Private, loopback, link-local, CGNAT, cloud-metadata, and other non-public targets are blocked by
+  default. The policy is enforced on literal IPs, DNS results, and every redirect. A server
+  administrator can opt in with `script.http.allow_private_network = true`.
 - System proxy settings are ignored.
 
 ## Shared: global helper functions
@@ -191,32 +197,47 @@ request.headers.Host === request.headers['HOST'] // same array of values
 request.headers.host === request.headers.Host
 ```
 
-Enumeration keeps normalized names such as `Host` and `User-Agent`, and missing headers return `undefined`.
-The exact property `.get` is always reserved for the method on headers, query, forms, and files; use `.get('get')` to read the first value of a field named `get`. Other properties still expose value arrays.
+Enumeration keeps normalized names such as `Host` and `User-Agent`, and missing headers return
+`undefined`. The exact property `.get` is always reserved for the method on headers, query, forms,
+and files; use `.get('get')` to read the first value of a field named `get`. Other properties still
+expose value arrays.
 
-`request`, its maps and value arrays, nested JSON, and uploaded file descriptors are frozen.
-Adding, replacing, or deleting properties and modifying array elements throws `TypeError` in ES modules.
-Use object or array copies when editing data, e.g. `{ ...request.headers }` or `[...request.headers.host]`.
-The `request.body` and uploaded file `content` properties cannot be reassigned, but their `Uint8Array` bytes remain writable.
-Default exports use `JSON.stringify` semantics, including when headers are nested in objects or arrays; cycles and `BigInt` cause serialization errors.
+`request`, its maps and value arrays, nested JSON, and uploaded file descriptors are frozen. Adding,
+replacing, or deleting properties and modifying array elements throws `TypeError` in ES modules. Use
+object or array copies when editing data, e.g. `{ ...request.headers }` or
+`[...request.headers.host]`. The `request.body` and uploaded file `content` properties cannot be
+reassigned, but their `Uint8Array` bytes remain writable. Default exports use `JSON.stringify`
+semantics, including when headers are nested in objects or arrays; cycles and `BigInt` cause
+serialization errors.
 
 ### `response`
 
 ```ts
-response.send(data: string | Uint8Array): void  // write response body (can be called repeatedly to append); mutually exclusive with sendFile
-response.sendFile(path: string): void           // stream a stored file as the body; call at most once; mutually exclusive with send
+response.send(data: string | Uint8Array): void  // Append data to the response body.
+response.sendFile(path: string): void           // Stream a stored file.
+response.sendTempFile(id: string): void         // Stream an unexpired temporary file.
 response.setStatus(code: number): HttpResponse  // set status code (default 200); returns response
 response.setHeader(name: string, value: string | string[]): HttpResponse
 response.removeHeader(name: string): void
 ```
 
-Default CORS headers and `Cache-Control`, `Pragma`, and `Expires` are initialized from the request before the script runs. Scripts can override or remove them; defaults are not reapplied after a successful script response.
-`setStatus` accepts an integer from 100 to 999 and returns `response` for chaining. Non-number arguments throw `TypeError`; non-finite, fractional, or out-of-range numbers throw `RangeError` without changing the current status code.
-`setHeader` and `removeHeader` ignore ASCII case in header names. `setHeader` replaces all values for the header and returns `response` for chaining; invalid header names or values throw `TypeError` without partially replacing the header. Use `removeHeader` to delete a header.
+Use either repeated `send` calls or a single file response. `sendTempFile` accepts the `file_id`
+from `POST /file/merge/temp`. Invalid, missing or expired IDs throw a script exception. Set
+Content-Type with `setHeader` when needed. The file can be reused until its deadline, independently
+of webhook expiry.
+
+Default CORS headers and `Cache-Control`, `Pragma`, and `Expires` are initialized from the request
+before the script runs. Scripts can override or remove them; defaults are not reapplied after a
+successful script response. `setStatus` accepts an integer from 100 to 999 and returns `response`
+for chaining. Non-number arguments throw `TypeError`; non-finite, fractional, or out-of-range
+numbers throw `RangeError` without changing the current status code. `setHeader` and `removeHeader`
+ignore ASCII case in header names. `setHeader` replaces all values for the header and returns
+`response` for chaining; invalid header names or values throw `TypeError` without partially
+replacing the header. Use `removeHeader` to delete a header.
 
 ```js
-response.removeHeader('Access-Control-Allow-Headers');
-response.setHeader('Cache-Control', 'public, max-age=60');
+response.removeHeader('Access-Control-Allow-Headers')
+response.setHeader('Cache-Control', 'public, max-age=60')
 ```
 
 ## DNS scripts (`.djs`)
@@ -240,14 +261,17 @@ response.answer(type: DnsAnswerType, value: string, ttl?: number): void  // appe
 response.rcode(code: DnsResponseCode): void                              // set the response code
 ```
 
-The `ttl` argument of `response.answer` is an integer from 0 to 4294967295 seconds. Omitted or `undefined` uses the default TTL. Non-number arguments throw `TypeError`; non-finite, fractional, or out-of-range numbers throw `RangeError` without adding a record.
+The `ttl` argument of `response.answer` is an integer from 0 to 4294967295 seconds. Omitted or
+`undefined` uses the default TTL. Non-number arguments throw `TypeError`; non-finite, fractional, or
+out-of-range numbers throw `RangeError` without adding a record.
 
-- The engine filters answers by the actual query type. Queries for `A` or `AAAA` also
-  retain `CNAME` answers; `ANY` returns all appended records.
+- The engine filters answers by the actual query type. Queries for `A` or `AAAA` also retain `CNAME`
+  answers; `ANY` returns all appended records.
 
-## DNS static answer (`.djson`)
+## DNS static answer
 
-A DNS `STATIC` handler points to a JSON file:
+For a DNS `STATIC` webhook, serialize the answer as a JSON string in `handler`. Persistent DNS
+routes reference a `.djson` file with the same content.
 
 ```json
 {
@@ -257,7 +281,8 @@ A DNS `STATIC` handler points to a JSON file:
 }
 ```
 
-- `rcode`: `NOERROR` / `NXDOMAIN` / `SERVFAIL` / `REFUSED` / `FORMERR` / `NOTIMP`, default `NOERROR`.
+- `rcode`: `NOERROR` / `NXDOMAIN` / `SERVFAIL` / `REFUSED` / `FORMERR` / `NOTIMP`, default
+  `NOERROR`.
 - `ttl`: default 60.
 - `answers[].type`: `A` / `AAAA` / `CNAME` / `TXT`; `answers[].ttl` is optional.
 

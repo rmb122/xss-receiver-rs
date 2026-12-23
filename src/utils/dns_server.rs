@@ -54,13 +54,7 @@ async fn process_packet(
     let query_type = query.query_type();
     let query_class = query.query_class().to_string();
 
-    // Release the dispatcher lock before executing the selected handler.
-    let route = ctx
-        .dns_dispatcher
-        .read()
-        .expect("lock poisoned")
-        .dispatch_key(&query_name);
-
+    let route = ctx.resolve_dns(query.name(), &query_name).await?;
     let Some(route) = route else {
         return Ok(());
     };
@@ -114,6 +108,7 @@ async fn process_packet(
                 query_class,
                 extra_info: diesel_bytea::Json(extra_info),
                 error_log,
+                webhook_id: route.webhook_id.clone(),
             },
         )
         .await?;

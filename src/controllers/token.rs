@@ -110,88 +110,30 @@ pub async fn delete_token(
 mod tests {
     use axum::{
         Router,
-        body::{Body, to_bytes},
+        body::Body,
         extract::ConnectInfo,
-        http::{Request, StatusCode, header},
+        http::{Request, header},
     };
     use chrono::Duration;
     use diesel::prelude::*;
-    use diesel_async::{AsyncConnection, AsyncPgConnection, RunQueryDsl, SimpleAsyncConnection};
+    use diesel_async::RunQueryDsl;
     use serde_json::{Value, json};
     use tower::ServiceExt;
 
     use super::*;
     use crate::{
-        controllers::{auth::LoggedUser, get_app_router},
-        db::{self, schema::api_tokens, user::helper as users},
+        controllers::{
+            get_app_router,
+            test_support::{call, jwt, request, with_database},
+        },
+        db::{schema::api_tokens, user::helper as users},
     };
-
-    async fn with_database(
-        exercise: impl AsyncFnOnce(Context) -> anyhow::Result<()>,
-    ) -> anyhow::Result<()> {
-        let database_url = std::env::var("TEST_DATABASE_URL")?;
-        let schema = format!(
-            "token_test_{}",
-            hex::encode(crate::utils::random::get_random_bytes(8))
-        );
-        let storage_path = std::env::temp_dir().join(&schema);
-        let mut admin = AsyncPgConnection::establish(&database_url).await?;
-        admin
-            .batch_execute(&format!("CREATE SCHEMA {schema}"))
-            .await?;
-
-        let result = async {
-            let mut url = url::Url::parse(&database_url)?;
-            url.query_pairs_mut()
-                .append_pair("options", &format!("-csearch_path={schema}"));
-            let pool = db::establish_db_connection(url.as_str()).await?;
-            db::run_migrations(&pool).await?;
-            users::create_init_admin_user(&pool).await?;
-            let mut config =
-                crate::startup_config::parse(include_str!("../../config_example.toml"))?;
-            config.storage_path = storage_path.to_string_lossy().into_owned();
-            config.http_server.admin_prefix = "/test-admin/".into();
-            config.ip2region.ipv4_db.clear();
-            config.ip2region.ipv6_db.clear();
-            exercise(Context::new(&config, pool).await?).await
-        }
-        .await;
-
-        admin
-            .batch_execute(&format!("DROP SCHEMA {schema} CASCADE"))
-            .await?;
-        if storage_path.exists() {
-            std::fs::remove_dir_all(storage_path)?;
-        }
-        result
-    }
-
-    fn request(method: &str, path: &str, token: &str, body: Value) -> Request<Body> {
-        Request::builder()
-            .method(method)
-            .uri(format!("/test-admin/api{path}"))
-            .header(header::AUTHORIZATION, format!("Bearer {token}"))
-            .header(header::CONTENT_TYPE, "application/json")
-            .extension(ConnectInfo(
-                "127.0.0.1:12345".parse::<std::net::SocketAddr>().unwrap(),
-            ))
-            .body(Body::from(body.to_string()))
-            .unwrap()
-    }
 
     fn with_peer(mut request: Request<Body>, address: &str) -> Request<Body> {
         request.extensions_mut().insert(ConnectInfo(
             address.parse::<std::net::SocketAddr>().unwrap(),
         ));
         request
-    }
-
-    async fn call(app: &Router, request: Request<Body>) -> anyhow::Result<Value> {
-        let response = app.clone().oneshot(request).await?;
-        anyhow::ensure!(response.status() == StatusCode::OK);
-        Ok(serde_json::from_slice(
-            &to_bytes(response.into_body(), 1024 * 1024).await?,
-        )?)
     }
 
     async fn issue(app: &Router, jwt: &str, body: Value) -> anyhow::Result<Value> {
@@ -202,13 +144,6 @@ mod tests {
             response["msg"]
         );
         Ok(response["payload"].clone())
-    }
-
-    fn jwt(ctx: &Context, id: i32, username: &str) -> anyhow::Result<String> {
-        ctx.jwt_manager.encode_token(LoggedUser {
-            id,
-            username: username.into(),
-        })
     }
 
     // Run with TEST_DATABASE_URL=postgres://... cargo test controllers::token -- --ignored

@@ -64,7 +64,7 @@ macro_rules! text {
     }};
 }
 
-macro_rules! error_log {
+macro_rules! nullable_text {
     ($column:expr, $condition:expr) => {{
         let condition = $condition;
         if matches!(condition.value, Value::Null) {
@@ -128,7 +128,8 @@ impl LogFilter {
                             _ => Err(condition.error("raw_body supports only =, != and contains")),
                         }
                     }
-                    "error_log" => error_log!(http_log::error_log, condition),
+                    "error_log" => nullable_text!(http_log::error_log, condition),
+                    "webhook_id" => nullable_text!(http_log::webhook_id, condition),
                     "create_time" => {
                         let value = parse_time(condition.string()?, self.timezone)
                             .map_err(|error| condition.error(error))?;
@@ -172,7 +173,8 @@ impl LogFilter {
                     "query_name" => text!(dns_log::query_name, condition),
                     "query_type" => text!(dns_log::query_type, condition),
                     "query_class" => text!(dns_log::query_class, condition),
-                    "error_log" => error_log!(dns_log::error_log, condition),
+                    "error_log" => nullable_text!(dns_log::error_log, condition),
+                    "webhook_id" => nullable_text!(dns_log::webhook_id, condition),
                     "create_time" => {
                         let value = parse_time(condition.string()?, self.timezone)
                             .map_err(|error| condition.error(error))?;
@@ -453,6 +455,7 @@ mod tests {
                     raw_body: raw_bodies[index].clone(),
                     file: Default::default(),
                     extra_info: diesel_bytea::Json::new(serde_json::Value::Null),
+                    webhook_id: None,
                     error_log: error.map(str::to_owned),
                 },
             )
@@ -547,6 +550,7 @@ mod tests {
                     query_type: kind.into(),
                     query_class: "IN".into(),
                     extra_info: diesel_bytea::Json::new(serde_json::Value::Null),
+                    webhook_id: None,
                     error_log: None,
                 },
             )

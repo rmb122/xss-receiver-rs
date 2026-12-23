@@ -76,6 +76,7 @@
                   <JsonHighlight
                     :data="{
                       id: item.id,
+                      webhook_id: item.webhook_id,
                       client_ip: item.client_ip,
                       client_port: item.client_port,
                       location: item.location,
@@ -297,8 +298,6 @@ const headers: DataTableHeader[] = [
   { title: '数据摘要', key: 'summary', sortable: false },
 ]
 
-const filterVisible = ref(false)
-
 const {
   logs,
   total,
@@ -307,6 +306,7 @@ const {
   loading,
   expanded,
   autoRefresh,
+  filterVisible,
   filterInput,
   filterError,
   loadError,

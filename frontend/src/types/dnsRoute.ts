@@ -19,7 +19,7 @@ export interface CreateDnsRouteRequest {
   pattern_kind: PatternKind
   pattern: string
   priority: number
-  timeout: number
+  timeout?: number
   catalog: string
   handler_kind: HandlerKind
   handler: string
@@ -32,7 +32,7 @@ export interface UpdateDnsRouteRequest {
   pattern_kind: PatternKind
   pattern: string
   priority: number
-  timeout: number
+  timeout?: number
   catalog: string
   handler_kind: HandlerKind
   handler: string

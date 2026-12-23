@@ -10,7 +10,11 @@ mod runtime;
 pub mod storage;
 pub mod utils;
 
-use crate::{dispatcher::DnsRequest, storage::UserStorage, utils::parsed_request::ParsedRequest};
+use crate::{
+    dispatcher::DnsRequest,
+    storage::{TempStorage, UserStorage},
+    utils::parsed_request::ParsedRequest,
+};
 use axum::http::HeaderMap;
 use cache::ScriptCache;
 use http_client::ScriptHttpClient;
@@ -18,6 +22,26 @@ use module_loader::StorageModuleLoader;
 use rquickjs::{AsyncContext, AsyncRuntime, Ctx, Function, Module, Object, Persistent, Value};
 pub use runtime::ScriptError;
 use std::{cell::RefCell, path::Path, rc::Rc, time::Duration};
+
+// File modules always have canonical absolute names.
+const INLINE_ENTRY: &str = "<webhook>";
+
+pub enum ScriptSource {
+    File(String),
+    Inline(String),
+}
+
+impl ScriptSource {
+    pub async fn load(&self) -> anyhow::Result<(String, std::path::PathBuf)> {
+        match self {
+            Self::File(path) => {
+                let path = tokio::fs::canonicalize(path).await?;
+                Ok((tokio::fs::read_to_string(&path).await?, path))
+            }
+            Self::Inline(source) => Ok((source.clone(), INLINE_ENTRY.into())),
+        }
+    }
+}
 
 #[cfg(test)]
 pub async fn create_context() -> (AsyncRuntime, AsyncContext) {
@@ -133,11 +157,16 @@ pub fn register_http_vars_to_context(
     request: &ParsedRequest,
     response_headers: HeaderMap,
     user_storage: UserStorage,
+    temp_storage: TempStorage,
     cache: ScriptCache,
     http_client: ScriptHttpClient,
 ) -> rquickjs::Result<Rc<RefCell<http_response::HttpResponse>>> {
-    let response =
-        http_response::register_response_to_context(ctx, user_storage.clone(), response_headers)?;
+    let response = http_response::register_response_to_context(
+        ctx,
+        user_storage.clone(),
+        temp_storage,
+        response_headers,
+    )?;
     http_request::register_http_request_to_context(ctx, request)?;
     storage::register_storage_to_context(ctx, user_storage)?;
     cache::register_cache_to_context(ctx, cache)?;
@@ -428,6 +457,22 @@ mod tests {
             });
 
         assert_eq!(value, json!("http"));
+    }
+
+    #[tokio::test]
+    async fn inline_entry_can_import_a_stored_webhook_js() {
+        let root = TempModuleRoot::new();
+        root.write("webhook.js", "export const value = 42;");
+        let entry = super::ScriptSource::Inline(
+            r#"import { value } from "./webhook.js"; export default value;"#.into(),
+        );
+        let (code, name) = entry.load().await.unwrap();
+        let (_runtime, context) = create_module_context(root.path()).await.unwrap();
+        let result =
+            evaluate_module_from_path(&code, &name, &context, std::time::Duration::from_secs(1))
+                .await
+                .unwrap();
+        assert_eq!(result, json!(42));
     }
 
     #[test]

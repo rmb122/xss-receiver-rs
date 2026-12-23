@@ -14,6 +14,7 @@ pub mod log_filter;
 pub mod system_log;
 pub mod token;
 pub mod user;
+pub mod webhook;
 
 #[derive(Debug, thiserror::Error)]
 #[error("enum not found: {msg}")]

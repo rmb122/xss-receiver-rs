@@ -2,6 +2,7 @@ mod dispatcher;
 mod dns_route;
 mod http_route;
 mod script_engine;
+mod webhook;
 
 pub use dispatcher::{DispatchRoute, DnsDispatcher, HttpDispatcher};
 pub use dns_route::{
@@ -35,7 +36,7 @@ mod script_timeout_tests {
         DnsRequest, ScriptCache, ScriptHttpClient,
         dns_route::{DnsRouteHandler, ScriptDnsHandler},
         http_route::{HttpRouteHandler, ScriptHttpHandler},
-        script_engine::ScriptError,
+        script_engine::{ScriptError, ScriptSource},
     };
 
     const CHILD_TEST: &str = "XSS_RECEIVER_TIMEOUT_TEST_CHILD";
@@ -113,11 +114,12 @@ mod script_timeout_tests {
         path.to_str().unwrap().to_owned()
     }
 
-    fn http_handler(root: &Path, source: &str, timeout: i32) -> ScriptHttpHandler {
+    fn http_handler(root: &Path, source: &str, timeout_ms: u64) -> ScriptHttpHandler {
         ScriptHttpHandler::new(
-            write_script(root, source),
-            timeout,
+            ScriptSource::File(write_script(root, source)),
+            Duration::from_millis(timeout_ms),
             UserStorage::new(root.to_path_buf()),
+            crate::storage::TempStorage::new(root.join("temp")),
             ScriptCache::new(&Default::default()),
             ScriptHttpClient::new(&crate::startup_config::ScriptHttp {
                 allow_private_network: true,
@@ -174,6 +176,38 @@ mod script_timeout_tests {
             });
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn send_file_rejects_a_fifo_without_waiting_for_a_writer() {
+        with_watchdog(
+            concat!(
+                module_path!(),
+                "::send_file_rejects_a_fifo_without_waiting_for_a_writer"
+            ),
+            |root| {
+                assert!(
+                    Command::new("mkfifo")
+                        .arg(root.join("pipe"))
+                        .status()
+                        .unwrap()
+                        .success()
+                );
+                let handler = http_handler(root, "response.sendFile('pipe')", 1000);
+                tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                    .unwrap()
+                    .block_on(async {
+                        let err = handler
+                            .handle(http_request().await, HeaderMap::new())
+                            .await
+                            .unwrap_err();
+                        assert!(err.to_string().contains("expected a regular file"), "{err}");
+                    });
+            },
+        );
+    }
+
     macro_rules! http_timeout_test {
         ($name:ident, $source:literal) => {
             #[test]
@@ -200,11 +234,11 @@ mod script_timeout_tests {
             concat!(module_path!(), "::dns_handler_interrupts_loop_after_await"),
             |root| {
                 let handler = ScriptDnsHandler::new(
-                    write_script(
+                    ScriptSource::File(write_script(
                         root,
                         "await Promise.resolve(); while (true) {} export default null;",
-                    ),
-                    20,
+                    )),
+                    Duration::from_millis(20),
                     UserStorage::new(root.to_path_buf()),
                     ScriptCache::new(&Default::default()),
                     ScriptHttpClient::new(&Default::default()).unwrap(),

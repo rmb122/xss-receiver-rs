@@ -1,4 +1,5 @@
 import { onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import type { LogQuery, PaginatedResponse } from '@/types/api'
 import {
   requestBrowserNotificationPermission,
@@ -21,6 +22,14 @@ interface UseLogTableOptions<T extends LogRecord> {
   notificationTag: string
 }
 
+function webhookFilter(id: unknown) {
+  return typeof id === 'string' && /^[0-9a-f]{16}$/.test(id) ? `webhook_id = "${id}"` : ''
+}
+
+function webhookId(filter: string) {
+  return /^webhook_id\s*=\s*(["'])([0-9a-f]{16})\1$/.exec(filter)?.[2]
+}
+
 export function useLogTable<T extends LogRecord>(options: UseLogTableOptions<T>) {
   const logs = shallowRef<T[]>([])
   const total = ref(0)
@@ -28,8 +37,13 @@ export function useLogTable<T extends LogRecord>(options: UseLogTableOptions<T>)
   const pageSize = ref(20)
   const loading = ref(false)
   const expanded = ref<readonly string[]>([])
-  const filterInput = ref('')
-  const appliedFilter = ref('')
+  const route = useRoute()
+  const router = useRouter()
+  let currentWebhookId = route.query.webhook_id
+  const initialFilter = webhookFilter(currentWebhookId)
+  const filterVisible = ref(!!initialFilter)
+  const filterInput = ref(initialFilter)
+  const appliedFilter = ref(initialFilter)
   const filterError = ref('')
   const loadError = ref('')
   const applyingFilter = ref(false)
@@ -42,6 +56,15 @@ export function useLogTable<T extends LogRecord>(options: UseLogTableOptions<T>)
   watch(filterInput, () => {
     filterError.value = ''
   })
+
+  function setAppliedFilter(filter: string) {
+    appliedFilter.value = filter
+    filterError.value = ''
+    expanded.value = []
+    // Resetting the table to page one must not start a second request.
+    lastTableOptions = { page: 1, itemsPerPage: pageSize.value }
+    page.value = 1
+  }
 
   async function loadLogs(requestPage: number, filter: string, mode: 'refresh' | 'auto' | 'apply') {
     if (mode === 'auto' && loading.value) return
@@ -62,11 +85,12 @@ export function useLogTable<T extends LogRecord>(options: UseLogTableOptions<T>)
       if (requestId !== latestRequest) return
 
       if (mode === 'apply') {
-        appliedFilter.value = filter
-        expanded.value = []
-        // The table emits its new page after this commit; that is not another query.
-        lastTableOptions = { page: params.page, itemsPerPage: params.page_size }
-        page.value = params.page
+        setAppliedFilter(filter)
+        const id = webhookId(filter)
+        if (id !== currentWebhookId) {
+          currentWebhookId = id
+          void router.replace({ query: { ...route.query, webhook_id: id }, hash: route.hash })
+        }
       }
       logs.value = payload.data
       total.value = payload.total
@@ -92,7 +116,7 @@ export function useLogTable<T extends LogRecord>(options: UseLogTableOptions<T>)
       if (mode === 'apply') {
         if (filterInput.value.trim() === filter) filterError.value = message
       } else {
-        loadError.value = message
+        loadError.value = logs.value.length ? `${message}. 正在显示上次成功加载的结果.` : message
       }
     } finally {
       if (requestId === latestRequest) {
@@ -109,6 +133,23 @@ export function useLogTable<T extends LogRecord>(options: UseLogTableOptions<T>)
   function applyFilter() {
     return loadLogs(1, filterInput.value.trim(), 'apply')
   }
+
+  watch(
+    () => route.query.webhook_id,
+    (id) => {
+      // Ignore our own URL replacement, but allow Back to supersede a pending query.
+      if (id === currentWebhookId) return
+      currentWebhookId = id
+      filterInput.value = webhookFilter(id)
+      if (filterInput.value) filterVisible.value = true
+      // Navigation selects the new log source immediately, including for refreshes and retries.
+      setAppliedFilter(filterInput.value)
+      logs.value = []
+      total.value = 0
+      lastMaxLog = undefined
+      void fetchLogs()
+    },
+  )
 
   function clearFilter() {
     filterInput.value = ''
@@ -156,6 +197,7 @@ export function useLogTable<T extends LogRecord>(options: UseLogTableOptions<T>)
     loading,
     expanded,
     autoRefresh,
+    filterVisible,
     filterInput,
     filterError,
     loadError,

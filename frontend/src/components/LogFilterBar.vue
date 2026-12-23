@@ -64,6 +64,7 @@
                   秒后可带小数. 夏令时重叠或跳过的当地时间需要显式偏移.
                 </p>
                 <p>
+                  <code>webhook_id != null</code> 只显示 Webhook 日志.
                   <code>error_log = null</code> 表示没有错误,
                   <code>error_log != null</code> 表示有错误. 其他文本比较及其取反不匹配空值.
                 </p>
@@ -78,7 +79,7 @@
       </div>
     </form>
     <v-alert v-if="loadError" type="error" variant="tonal" density="compact" class="mt-2">
-      {{ loadError }}. 正在显示上次成功加载的结果.
+      {{ loadError }}
     </v-alert>
   </div>
 </template>

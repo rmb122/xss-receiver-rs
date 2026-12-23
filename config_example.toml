@@ -13,6 +13,16 @@ max_body_size = 3145728            # 3MB
 [dns_server]
 listen = ""
 
+[webhook]
+http_url = ""
+dns_domain = ""
+default_ttl = 86400
+max_ttl = 259200
+
+[script]
+default_timeout = 8000    # milliseconds
+max_timeout = 30000       # milliseconds
+
 [script.cache]
 max_entries = 1024
 max_entry_size = 65535

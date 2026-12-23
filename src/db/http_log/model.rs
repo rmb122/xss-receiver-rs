@@ -54,6 +54,7 @@ pub struct HttpLog {
     #[schema(value_type = serde_json::Value)]
     pub extra_info: diesel_bytea::Json<serde_json::Value>,
     pub error_log: Option<String>,
+    pub webhook_id: Option<String>,
     pub create_time: chrono::DateTime<chrono::Utc>,
 }
 
@@ -75,4 +76,5 @@ pub struct NewHttpLog {
     pub file: diesel_bytea::Json<PersistedUploadFile>,
     pub extra_info: diesel_bytea::Json<serde_json::Value>,
     pub error_log: Option<String>,
+    pub webhook_id: Option<String>,
 }

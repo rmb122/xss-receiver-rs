@@ -30,8 +30,11 @@ mod http_route;
 mod index;
 mod log_query;
 mod system_log;
+#[cfg(test)]
+mod test_support;
 mod token;
 mod user;
+mod webhook;
 
 #[derive(Clone)]
 pub struct Context {
@@ -102,6 +105,7 @@ impl Context {
                         HttpRoute::transform(
                             x,
                             &storage,
+                            &config.script,
                             script_cache.clone(),
                             script_http_client.clone(),
                         )
@@ -116,6 +120,7 @@ impl Context {
                         DnsRoute::transform(
                             x,
                             &storage,
+                            &config.script,
                             script_cache.clone(),
                             script_http_client.clone(),
                         )
@@ -172,6 +177,10 @@ pub fn get_app_router(context: Context) -> Router<()> {
 
     let system_log_router = OpenApiRouter::new().routes(routes!(system_log::get_system_logs));
 
+    let webhook_router = OpenApiRouter::new()
+        .routes(routes!(webhook::create, webhook::list))
+        .routes(routes!(webhook::get, webhook::update, webhook::delete));
+
     let file_router = OpenApiRouter::new()
         .routes(routes!(file::list))
         .routes(routes!(file::list_all))
@@ -182,11 +191,13 @@ pub fn get_app_router(context: Context) -> Router<()> {
         .routes(routes!(file::upload))
         .routes(routes!(file::upload_part))
         .routes(routes!(file::merge_parts))
+        .routes(routes!(file::merge_temp))
         .routes(routes!(file::download))
         .routes(routes!(file::stat))
         .routes(routes!(file::download_log_file));
 
     let (mut admin_api_router, mut openapi) = OpenApiRouter::new()
+        .nest("/webhook", webhook_router)
         .nest("/user", user_router)
         .nest("/token", token_router)
         .nest("/http_route", http_route_router)

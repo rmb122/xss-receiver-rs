@@ -29,6 +29,8 @@ diesel::table! {
         extra_info -> Binary,
         error_log -> Nullable<Text>,
         create_time -> Timestamptz,
+        #[max_length = 16]
+        webhook_id -> Nullable<Varchar>,
     }
 }
 
@@ -70,6 +72,8 @@ diesel::table! {
         extra_info -> Binary,
         error_log -> Nullable<Text>,
         create_time -> Timestamptz,
+        #[max_length = 16]
+        webhook_id -> Nullable<Varchar>,
     }
 }
 
@@ -109,8 +113,22 @@ diesel::table! {
     }
 }
 
+diesel::table! {
+    webhook (id) {
+        #[max_length = 16]
+        id -> Varchar,
+        protocol -> Int2,
+        handler_kind -> Int2,
+        handler -> Text,
+        timeout -> Int4,
+        content_type -> Nullable<Varchar>,
+        create_time -> Timestamptz,
+        expires_at -> Timestamptz,
+    }
+}
+
 diesel::joinable!(api_tokens -> users (user_id));
 
 diesel::allow_tables_to_appear_in_same_query!(
-    api_tokens, dns_log, dns_route, http_log, http_route, system_log, users,
+    api_tokens, dns_log, dns_route, http_log, http_route, system_log, users, webhook,
 );

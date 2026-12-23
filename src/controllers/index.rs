@@ -53,6 +53,7 @@ pub async fn get_http_log_from_request(
     request: &ParsedRequest,
     locator: &Locator,
     storage: &Storage,
+    webhook_id: Option<String>,
 ) -> anyhow::Result<NewHttpLog> {
     let (parsed_body_type, parsed_body, file) = match &request.parsed_body {
         ParsedRequestBody::None => (BodyKind::NONE, String::new(), PersistedUploadFile::new()),
@@ -92,6 +93,7 @@ pub async fn get_http_log_from_request(
         file: diesel_bytea::Json(file),
         extra_info: diesel_bytea::Json(serde_json::Value::Null),
         error_log: None,
+        webhook_id,
     })
 }
 
@@ -166,7 +168,15 @@ pub async fn process_http_route(
 
     let mut new_http_log = None;
     if http_route.write_log {
-        new_http_log = Some(get_http_log_from_request(&request, &ctx.locator, &ctx.storage).await?);
+        new_http_log = Some(
+            get_http_log_from_request(
+                &request,
+                &ctx.locator,
+                &ctx.storage,
+                http_route.webhook_id.clone(),
+            )
+            .await?,
+        );
     }
 
     let result = http_route
@@ -214,12 +224,18 @@ pub async fn index(
         addr
     };
 
-    // Release the dispatcher lock before executing the selected handler.
-    let http_route = ctx
-        .http_dispatcher
-        .read()
-        .expect("lock poisoned")
-        .dispatch_key(request.uri().path());
+    let http_route = match ctx.resolve_http(request.uri().path()).await {
+        Ok(route) => route,
+        Err(error) => {
+            tokio::spawn(handle_system_error(
+                ctx.pool.clone(),
+                request.uri().to_string(),
+                client_addr,
+                error,
+            ));
+            return get_default_response(response_headers);
+        }
+    };
     if let Some(http_route) = http_route {
         let url = request.uri().to_string();
 
@@ -291,6 +307,7 @@ mod tests {
                 create_time: chrono::Utc::now(),
             },
             &storage,
+            &config.script,
             cache.clone(),
             http_client.clone(),
         )

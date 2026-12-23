@@ -13,7 +13,7 @@ use tokio_util::io::ReaderStream;
 use crate::{
     controllers::auth::AuthenticatedUser,
     controllers::{AppError, Context},
-    storage::Entry,
+    storage::{Entry, TemporaryFile},
     utils::response::Response,
 };
 
@@ -44,6 +44,14 @@ pub struct RenameRequest {
 pub struct MergeRequest {
     pub chunk_ids: Vec<String>,
     pub path: String,
+}
+
+#[derive(Deserialize, utoipa::ToSchema)]
+pub struct MergeTempRequest {
+    chunk_ids: Vec<String>,
+    /// Lifetime in seconds. Omit for the server default.
+    #[schema(minimum = 1)]
+    ttl: Option<i64>,
 }
 
 #[derive(Debug, Serialize, Deserialize, utoipa::ToSchema)]
@@ -219,15 +227,12 @@ pub async fn upload_part(
     _user: AuthenticatedUser,
     mut multipart: Multipart,
 ) -> Result<Response<PartUploadResponse>, AppError> {
-    let mut chunk_content: Option<Vec<u8>> = None;
-
-    while let Some(field) = multipart.next_field().await? {
-        let data = field.bytes().await?;
-        chunk_content = Some(data.to_vec());
-        break;
-    }
-
-    let content = chunk_content.ok_or_else(|| anyhow::anyhow!("no chunk content provided"))?;
+    let content = multipart
+        .next_field()
+        .await?
+        .ok_or_else(|| anyhow::anyhow!("no chunk content provided"))?
+        .bytes()
+        .await?;
     let chunk_id = ctx.storage.temp().save(&content)?;
     Ok(Response::ok().payload(PartUploadResponse { chunk_id }))
 }
@@ -243,12 +248,23 @@ pub async fn merge_parts(
     _user: AuthenticatedUser,
     Json(req): Json<MergeRequest>,
 ) -> Result<Response<bool>, AppError> {
-    let target_file = ctx.storage.user().open(
-        &req.path,
-        OpenOptions::new().create(true).truncate(true).write(true),
-    )?;
-    ctx.storage.temp().merge(&req.chunk_ids, target_file)?;
+    let target = ctx.storage.user().resolve(&req.path)?;
+    tokio::task::spawn_blocking(move || ctx.storage.temp().merge(&req.chunk_ids, target)).await??;
     Ok(Response::ok().payload(true))
+}
+
+/// Merge uploaded chunks into a temporary file for HTTP scripts.
+#[utoipa::path(post, path = "/merge/temp", responses((status = OK, body = Response<TemporaryFile>)))]
+pub async fn merge_temp(
+    State(ctx): State<Context>,
+    _user: AuthenticatedUser,
+    Json(req): Json<MergeTempRequest>,
+) -> Result<Response<TemporaryFile>, AppError> {
+    let ttl = ctx.config.webhook.ttl(req.ttl)?;
+    let file =
+        tokio::task::spawn_blocking(move || ctx.storage.temp().merge_temp(&req.chunk_ids, ttl))
+            .await??;
+    Ok(Response::ok().payload(file))
 }
 
 // ==================== 下载/读取 ====================
