@@ -2,7 +2,13 @@
   <v-container fluid>
     <v-card>
       <PageHeader title="Webhook" icon="mdi-webhook">
-        <v-btn color="primary" prepend-icon="mdi-refresh" :loading="loading" @click="refresh">
+        <v-btn
+          color="primary"
+          variant="tonal"
+          prepend-icon="mdi-refresh"
+          :loading="loading"
+          @click="refresh"
+        >
           刷新
         </v-btn>
         <v-btn color="primary" prepend-icon="mdi-plus" :disabled="loading" @click="openCreate">
@@ -77,7 +83,7 @@
     <v-dialog v-model="creating" :persistent="saving" max-width="480">
       <v-card title="申请 Webhook">
         <v-form :disabled="saving" @submit.prevent="submitCreate">
-          <v-card-text>
+          <v-card-text class="d-flex flex-column ga-4">
             <v-select
               v-model="protocol"
               label="协议"
@@ -107,7 +113,7 @@
       <v-card v-if="detail">
         <v-card-title>编辑 {{ detail.protocol }} Handler</v-card-title>
         <v-card-text class="px-0">
-          <div class="handler-fields ga-3 px-6 mb-2">
+          <div class="handler-fields ga-4 px-6 mb-4">
             <v-select
               v-model="detail.handler_kind"
               :disabled="saving"
@@ -144,7 +150,8 @@
           />
         </v-card-text>
         <v-card-actions>
-          <v-btn :disabled="saving" @click="editing = false">取消</v-btn>
+          <v-spacer />
+          <v-btn variant="text" :disabled="saving" @click="editing = false">取消</v-btn>
           <v-btn
             color="primary"
             variant="flat"
@@ -178,9 +185,17 @@ const headers: DataTableHeader[] = [
   { title: '回调地址', key: 'address', minWidth: '260px' },
   { title: '处理方式', key: 'handler_kind' },
   { title: '超时时间', key: 'timeout' },
-  { title: '创建时间', key: 'create_time' },
-  { title: '到期时间', key: 'expires_at' },
-  { title: '操作', key: 'actions', align: 'center', sortable: false, nowrap: true },
+  { title: '创建时间', key: 'create_time', nowrap: true },
+  { title: '到期时间', key: 'expires_at', nowrap: true },
+  {
+    title: '操作',
+    key: 'actions',
+    fixed: 'end',
+    width: '160px',
+    align: 'center',
+    sortable: false,
+    nowrap: true,
+  },
 ]
 
 const confirmDialog = ref<InstanceType<typeof ConfirmDialog>>()

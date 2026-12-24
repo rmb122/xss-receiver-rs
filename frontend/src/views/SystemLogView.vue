@@ -36,7 +36,14 @@ import { formatTime } from '@/utils/format'
 const headers: DataTableHeader[] = [
   { title: 'ID', key: 'id', width: '80px', align: 'center', sortable: false },
   { title: '日志内容', key: 'log', sortable: false },
-  { title: '创建时间', key: 'create_time', width: '200px', align: 'center', sortable: false },
+  {
+    title: '创建时间',
+    key: 'create_time',
+    width: '200px',
+    align: 'center',
+    sortable: false,
+    nowrap: true,
+  },
 ]
 
 const logs = ref<SystemLog[]>([])
@@ -58,9 +65,9 @@ async function fetchLogs() {
   }
 }
 
-function onOptionsUpdate(options: any) {
+function onOptionsUpdate(options: { page: number; itemsPerPage: number }) {
   page.value = options.page
   pageSize.value = options.itemsPerPage
-  fetchLogs()
+  void fetchLogs()
 }
 </script>

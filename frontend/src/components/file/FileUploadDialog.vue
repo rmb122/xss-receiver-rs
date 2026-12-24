@@ -12,13 +12,13 @@
       </v-card-title>
 
       <v-card-text>
-        <div class="text-body-2 mb-2">
-          <span class="font-weight-medium">文件名：</span>
-          <span class="text-truncate">{{ fileName }}</span>
+        <div class="text-body-2 mb-2 d-flex align-center ga-2">
+          <span class="font-weight-medium flex-shrink-0">文件名:</span>
+          <span class="text-truncate" :title="fileName">{{ fileName }}</span>
         </div>
 
         <div class="text-body-2">
-          <span class="font-weight-medium">进度：</span>
+          <span class="font-weight-medium">进度:</span>
           <span class="text-primary">{{ Math.round(progress) }}%</span>
         </div>
       </v-card-text>
@@ -68,14 +68,3 @@ withDefaults(defineProps<FileUploadDialogProps>(), {
 
 defineEmits<FileUploadDialogEmits>()
 </script>
-
-<style scoped>
-.text-truncate {
-  display: inline-block;
-  max-width: 200px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  vertical-align: bottom;
-}
-</style>

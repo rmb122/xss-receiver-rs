@@ -1,3 +1,27 @@
 * {
   font-family: 'IBM Plex Mono', 'PingFang SC', 'Microsoft YaHei', monospace, codicon !important;
 }
+
+.v-btn .v-btn__content {
+  letter-spacing: normal;
+  text-transform: none;
+}
+
+.v-data-table .v-table__wrapper > table > thead > tr > th {
+  background: rgb(var(--v-theme-surface-light));
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.v-data-table .v-table__wrapper .v-data-table-rows-no-data > td {
+  height: 144px;
+  color: rgba(var(--v-theme-on-surface), var(--v-medium-emphasis-opacity));
+}
+
+.table-path {
+  display: block;
+  max-width: 240px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

@@ -58,7 +58,7 @@
         </v-card-actions>
       </template>
       <v-form v-else ref="createForm" @submit.prevent="handleCreate">
-        <v-card-text>
+        <v-card-text class="d-flex flex-column ga-4">
           <v-text-field
             v-model="name"
             label="名称"
@@ -66,7 +66,7 @@
             :rules="[(value: string) => !!value.trim() || '请输入名称']"
             variant="outlined"
             density="compact"
-            hide-details
+            hide-details="auto"
           />
           <v-switch v-model="permanent" label="永久有效" color="primary" hide-details />
           <v-text-field
@@ -77,8 +77,7 @@
             :rules="[validateExpiry]"
             variant="outlined"
             density="compact"
-            class="mb-4"
-            hide-details
+            hide-details="auto"
           />
           <v-text-field
             v-model="allowedIp"
@@ -114,13 +113,13 @@ import { formatTime } from '@/utils/format'
 import { showErrorToast, showSuccessToast } from '@/utils/toast'
 
 const headers: DataTableHeader[] = [
-  { title: '名称', key: 'name' },
+  { title: '名称', key: 'name', minWidth: '160px' },
   { title: '所属用户', key: 'username' },
-  { title: '创建时间', key: 'create_time' },
-  { title: '到期时间', key: 'expires_at' },
-  { title: '客户端 IP', key: 'allowed_ip' },
+  { title: '创建时间', key: 'create_time', nowrap: true },
+  { title: '到期时间', key: 'expires_at', nowrap: true },
+  { title: '客户端 IP', key: 'allowed_ip', nowrap: true },
   { title: '状态', key: 'status', sortable: false },
-  { title: '操作', key: 'actions', align: 'center', sortable: false },
+  { title: '操作', key: 'actions', width: '88px', align: 'center', sortable: false, fixed: 'end' },
 ]
 
 const tokens = ref<TokenInfo[]>([])

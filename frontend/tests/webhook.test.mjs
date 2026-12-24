@@ -60,6 +60,23 @@ test('the webhook request dialog aligns its actions to the right', async (t) => 
   assert.ok(cancel.x > row.x + row.width / 2)
 })
 
+test('webhook creation fields stay separated on desktop and narrow screens', async (t) => {
+  const page = await openWebhooks(t)
+  await page.getByRole('button', { name: '申请地址' }).click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByRole('button', { name: '取消', exact: true }).click({ trial: true })
+  for (const width of [1280, 390]) {
+    await page.setViewportSize({ width, height: 844 })
+    const fields = await dialog.locator('.v-field').evaluateAll((fields) =>
+      fields.map((field) => {
+        const { top, bottom } = field.getBoundingClientRect()
+        return { top, bottom }
+      }),
+    )
+    assert.ok(fields[1].top - fields[0].bottom >= 16)
+  }
+})
+
 test('an incomplete lifetime cannot be submitted as a blank default', async (t) => {
   const page = await openWebhooks(t)
   await page.getByRole('button', { name: '申请地址' }).click()

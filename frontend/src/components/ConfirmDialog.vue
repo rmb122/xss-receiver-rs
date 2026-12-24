@@ -2,7 +2,7 @@
   <v-dialog v-model="dialog" max-width="400">
     <v-card>
       <v-card-title>{{ title }}</v-card-title>
-      <v-card-text>{{ message }}</v-card-text>
+      <v-card-text class="text-break">{{ message }}</v-card-text>
       <v-card-actions>
         <v-spacer />
         <v-btn variant="text" @click="cancel">取消</v-btn>

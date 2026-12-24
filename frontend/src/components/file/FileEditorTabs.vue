@@ -29,7 +29,7 @@
         <v-icon size="x-small" class="mr-1" :color="tabIcon(tab.path).color">
           {{ tabIcon(tab.path).icon }}
         </v-icon>
-        <span class="tab-name">{{ basename(tab.path) }}</span>
+        <span class="tab-name" :title="tab.path">{{ basename(tab.path) }}</span>
         <span v-if="tabHint(tab.path)" class="tab-hint ml-1">{{ tabHint(tab.path) }}</span>
         <v-icon size="x-small" class="tab-close ml-2" @click.stop="requestClose(tab.path)">
           {{ tab.dirty ? 'mdi-circle-medium' : 'mdi-close' }}
@@ -426,6 +426,7 @@ defineExpose({ requestClose, getContent })
   min-height: 0;
 }
 .tab-strip {
+  container-type: inline-size;
   flex: 0 0 auto;
   background-color: #f0f0f0;
   border-bottom: 1px solid rgba(0, 0, 0, 0.12);
@@ -433,6 +434,7 @@ defineExpose({ requestClose, getContent })
 .tab {
   display: flex;
   flex: 0 0 auto;
+  max-width: min(320px, 100cqw);
   align-items: center;
   padding: 6px 10px;
   border-right: 1px solid rgba(0, 0, 0, 0.08);
@@ -468,6 +470,9 @@ defineExpose({ requestClose, getContent })
   right: -1px;
 }
 .tab-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-size: 13px;
 }
 .tab-hint {
@@ -479,6 +484,7 @@ defineExpose({ requestClose, getContent })
   max-width: 160px;
 }
 .tab-close {
+  flex-shrink: 0;
   opacity: 0.6;
 }
 .tab-close:hover {

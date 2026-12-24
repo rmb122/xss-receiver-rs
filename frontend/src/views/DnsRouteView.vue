@@ -2,8 +2,15 @@
   <v-container fluid>
     <v-card>
       <PageHeader title="DNS 路由" icon="mdi-routes">
-        <v-btn color="primary" prepend-icon="mdi-refresh" @click="fetchRoutes">刷新</v-btn>
-        <v-btn color="primary" prepend-icon="mdi-format-list-group" @click="toggleGroupBy">
+        <v-btn color="primary" variant="tonal" prepend-icon="mdi-refresh" @click="fetchRoutes"
+          >刷新</v-btn
+        >
+        <v-btn
+          color="primary"
+          variant="tonal"
+          prepend-icon="mdi-format-list-group"
+          @click="toggleGroupBy"
+        >
           {{ groupByEnabled ? '平铺显示' : '分组显示' }}
         </v-btn>
         <v-btn color="primary" prepend-icon="mdi-plus" @click="openCreateDialog"> 新建路由 </v-btn>
@@ -56,6 +63,12 @@
           </tr>
         </template>
 
+        <template #item.pattern="{ item }">
+          <code class="table-path" :title="item.pattern">{{ item.pattern }}</code>
+        </template>
+        <template #item.handler="{ item }">
+          <code class="table-path" :title="item.handler">{{ item.handler }}</code>
+        </template>
         <template #item.timeout="{ item }">{{ formatScriptTimeout(item) }}</template>
 
         <template #item.write_log="{ item }">
@@ -67,14 +80,37 @@
         </template>
 
         <template #item.actions="{ item }">
-          <v-btn icon size="small" variant="text" color="primary" @click="openEditDialog(item)">
+          <v-btn
+            icon
+            size="small"
+            variant="text"
+            color="primary"
+            aria-label="编辑路由"
+            title="编辑路由"
+            @click="openEditDialog(item)"
+          >
             <v-icon>mdi-pencil</v-icon>
           </v-btn>
-          <v-btn icon size="small" variant="text" color="info" @click="openHandlerEditor(item)">
+          <v-btn
+            icon
+            size="small"
+            variant="text"
+            color="info"
+            aria-label="编辑 Handler 文件"
+            @click="openHandlerEditor(item)"
+          >
             <v-icon>mdi-file-edit</v-icon>
             <v-tooltip activator="parent" location="top">编辑 Handler 文件</v-tooltip>
           </v-btn>
-          <v-btn icon size="small" variant="text" color="error" @click="handleDelete(item)">
+          <v-btn
+            icon
+            size="small"
+            variant="text"
+            color="error"
+            aria-label="删除路由"
+            title="删除路由"
+            @click="handleDelete(item)"
+          >
             <v-icon>mdi-delete</v-icon>
           </v-btn>
         </template>
@@ -85,14 +121,13 @@
     <v-dialog v-model="dialogVisible" max-width="600">
       <v-card>
         <v-card-title>{{ isEditing ? '编辑路由' : '新建路由' }}</v-card-title>
-        <v-card-text>
+        <v-card-text class="d-flex flex-column ga-4">
           <v-select
             v-model="form.pattern_kind"
             :items="patternKindOptions"
             label="匹配方式"
             variant="outlined"
             density="compact"
-            class="mb-2"
           />
           <v-text-field
             v-model="form.pattern"
@@ -100,7 +135,6 @@
             :placeholder="form.pattern_kind === 'PLAIN' ? 'example.com' : '.*\\.example\\.com'"
             variant="outlined"
             density="compact"
-            class="mb-2"
           />
           <v-select
             v-model="form.handler_kind"
@@ -108,7 +142,6 @@
             label="处理方式"
             variant="outlined"
             density="compact"
-            class="mb-2"
           />
           <v-combobox
             v-model="form.handler"
@@ -117,7 +150,6 @@
             label="处理文件"
             variant="outlined"
             density="compact"
-            class="mb-2"
             autocomplete="off"
           />
           <v-text-field
@@ -127,7 +159,6 @@
             :rules="[(v: number) => (v !== null && v !== undefined) || '优先级不能为空']"
             variant="outlined"
             density="compact"
-            class="mb-2"
             required
             hint="匹配多个路由时, 将会使用优先级较大的"
           />
@@ -136,7 +167,6 @@
             ref="timeoutField"
             v-model="form.timeout"
             kind="timeout"
-            class="mb-2"
           />
           <v-combobox
             v-model="form.catalog"
@@ -144,16 +174,9 @@
             label="分类"
             variant="outlined"
             density="compact"
-            class="mb-2"
             autocomplete="off"
           />
-          <v-switch
-            v-model="form.write_log"
-            label="记录日志"
-            color="primary"
-            density="compact"
-            class="mb-2"
-          />
+          <v-switch v-model="form.write_log" label="记录日志" color="primary" density="compact" />
           <v-text-field v-model="form.comment" label="备注" variant="outlined" density="compact" />
         </v-card-text>
         <v-card-actions>
@@ -251,8 +274,16 @@ const computedHeaders = computed(() => {
     { title: '超时时间', key: 'timeout', width: '130px' },
     { title: '记录日志', key: 'write_log', width: '130px', align: 'center' },
     { title: '备注', key: 'comment' },
-    { title: '创建时间', key: 'create_time', width: '200px', align: 'center' },
-    { title: '操作', key: 'actions', width: '160px', align: 'center', sortable: false },
+    { title: '创建时间', key: 'create_time', width: '200px', align: 'center', nowrap: true },
+    {
+      title: '操作',
+      key: 'actions',
+      fixed: 'end',
+      width: '160px',
+      align: 'center',
+      sortable: false,
+      nowrap: true,
+    },
   ]
 
   // 只有在非分组模式下才显示 catalog 列

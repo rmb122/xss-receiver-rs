@@ -1,7 +1,7 @@
 <template>
   <v-container fluid class="file-view-container pa-0">
     <div ref="layoutEl" class="file-view-layout">
-      <div class="explorer-pane" :style="{ width: explorerWidth + 'px' }">
+      <div class="explorer-pane" :style="{ width: visibleExplorerWidth + 'px' }">
         <FileExplorer ref="explorer" @open-file="openFile" @context-menu="onContextMenu" />
       </div>
       <div
@@ -58,8 +58,8 @@
 </template>
 
 <script setup lang="ts">
-import { ref, onBeforeUnmount } from 'vue'
-import { useStorage } from '@vueuse/core'
+import { computed, ref, onBeforeUnmount } from 'vue'
+import { useElementSize, useStorage } from '@vueuse/core'
 import FileExplorer, { type TreeNode } from '@/components/file/FileExplorer.vue'
 import FileContextMenu, {
   type ContextMenuAction,
@@ -102,6 +102,10 @@ const initialExplorerWidth =
     : 280
 storedExplorerWidth.value = initialExplorerWidth
 const explorerWidth = ref(initialExplorerWidth)
+const { width: layoutWidth } = useElementSize(layoutEl)
+const visibleExplorerWidth = computed(() =>
+  Math.min(explorerWidth.value, Math.max(EXPLORER_MIN, layoutWidth.value - EXPLORER_MAX_PADDING)),
+)
 const isDragging = ref(false)
 let dragStartX = 0
 let dragStartWidth = 0
@@ -110,7 +114,7 @@ function onSplitterMouseDown(e: MouseEvent) {
   e.preventDefault()
   isDragging.value = true
   dragStartX = e.clientX
-  dragStartWidth = explorerWidth.value
+  dragStartWidth = visibleExplorerWidth.value
   document.addEventListener('mousemove', onSplitterMouseMove)
   document.addEventListener('mouseup', onSplitterMouseUp)
 }
@@ -463,7 +467,7 @@ function cancelUpload() {
 
 <style scoped>
 .file-view-container {
-  height: calc(100% - 1px);
+  height: calc(100dvh - var(--v-layout-top, 0px) - var(--v-layout-bottom, 0px));
   max-width: none !important;
 }
 .file-view-layout {

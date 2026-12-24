@@ -76,3 +76,59 @@ test('regular users can access system management but cannot open system logs', a
   await page.waitForURL('**/#/')
   assert.equal(logRequests, 0)
 })
+
+test('switching system tabs does not animate the indicator back through the first tab', async (t) => {
+  const page = await openPage(t, { id: 1, username: 'admin' })
+  await page.goto('#/system/tokens')
+  const selectedTab = page.locator('[role="tab"][aria-selected="true"]')
+  await selectedTab.filter({ hasText: 'Token 管理' }).waitFor()
+  await page.evaluate(() =>
+    Promise.all(
+      document
+        .querySelector('[role="tablist"]')
+        .getAnimations({ subtree: true })
+        .map((animation) => animation.finished),
+    ),
+  )
+  const start = await selectedTab.locator('.v-tab__slider').boundingBox()
+  await page.evaluate(() => {
+    window.tabIndicatorFrames = []
+    const sample = () => {
+      const slider = document.querySelector('[role="tab"][aria-selected="true"] .v-tab__slider')
+      if (slider && location.hash === '#/system/skill') {
+        window.tabIndicatorFrames.push(slider.getBoundingClientRect().left)
+      }
+      window.tabIndicatorFrame = requestAnimationFrame(sample)
+    }
+    sample()
+  })
+  await page.getByRole('tab', { name: 'AI Skill' }).click()
+  await selectedTab.filter({ hasText: 'AI Skill' }).waitFor()
+  const positions = await page.evaluate(async () => {
+    await Promise.all(
+      document
+        .querySelector('[role="tablist"]')
+        .getAnimations({ subtree: true })
+        .map((animation) => animation.finished),
+    )
+    await new Promise(requestAnimationFrame)
+    cancelAnimationFrame(window.tabIndicatorFrame)
+    return window.tabIndicatorFrames
+  })
+  assert.ok(positions.length > 0)
+  assert.ok(positions.every((left) => left >= start.x - 1))
+})
+
+test('the token form shows validation errors before submitting', async (t) => {
+  const page = await openPage(t, { id: 1, username: 'admin' })
+  let submissions = 0
+  await page.route('**/api/system/token', (route) => {
+    if (route.request().method() === 'POST') submissions++
+    return route.fulfill({ json: { code: 200, msg: null, payload: [] } })
+  })
+  await page.goto('#/system/tokens')
+  await page.getByRole('button', { name: '签发 token', exact: true }).click()
+  await page.getByRole('dialog').getByRole('button', { name: '签发', exact: true }).click()
+  await page.getByText('请输入名称', { exact: true }).waitFor()
+  assert.equal(submissions, 0)
+})

@@ -30,6 +30,8 @@
           size="small"
           variant="text"
           color="primary"
+          aria-label="编辑用户"
+          title="编辑用户"
           @click="openEditDialog(item)"
         >
           <v-icon>mdi-pencil</v-icon>
@@ -40,6 +42,8 @@
           size="small"
           variant="text"
           color="error"
+          aria-label="删除用户"
+          title="删除用户"
           @click="handleDelete(item)"
         >
           <v-icon>mdi-delete</v-icon>
@@ -54,14 +58,8 @@
   <v-dialog v-model="dialogVisible" max-width="500">
     <v-card>
       <v-card-title>{{ isEditing ? '编辑用户' : '新建用户' }}</v-card-title>
-      <v-card-text>
-        <v-text-field
-          v-model="form.username"
-          label="用户名"
-          variant="outlined"
-          density="compact"
-          class="mb-2"
-        />
+      <v-card-text class="d-flex flex-column ga-4">
+        <v-text-field v-model="form.username" label="用户名" variant="outlined" density="compact" />
         <v-text-field
           v-model="form.password"
           :label="isEditing ? '新密码（留空则不修改）' : '密码'"
@@ -99,8 +97,16 @@ const userStore = useUserStore()
 const headers: DataTableHeader[] = [
   { title: 'ID', key: 'id', width: '80px', align: 'center' },
   { title: '用户名', key: 'username' },
-  { title: '创建时间', key: 'create_time', width: '200px', align: 'center' },
-  { title: '操作', key: 'actions', width: '120px', align: 'center', sortable: false },
+  { title: '创建时间', key: 'create_time', width: '200px', align: 'center', nowrap: true },
+  {
+    title: '操作',
+    key: 'actions',
+    fixed: 'end',
+    width: '120px',
+    align: 'center',
+    sortable: false,
+    nowrap: true,
+  },
 ]
 
 const users = ref<UserResponse[]>([])

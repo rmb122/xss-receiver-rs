@@ -2,16 +2,22 @@
   <v-dialog
     :model-value="modelValue"
     height="85vh"
-    max-width="50vw"
+    max-width="1200"
     scrollable
     @update:model-value="$emit('update:modelValue', $event)"
   >
     <v-card>
-      <v-card-title class="d-flex align-center">
-        <v-icon class="mr-2">mdi-file-edit</v-icon>
-        编辑文件: {{ fileName }}
-        <v-spacer />
-        <v-btn icon size="small" variant="text" @click="$emit('update:modelValue', false)">
+      <v-card-title class="d-flex align-center ga-2">
+        <v-icon class="flex-shrink-0">mdi-file-edit</v-icon>
+        <span class="text-truncate flex-grow-1" :title="fileName">编辑文件: {{ fileName }}</span>
+        <v-btn
+          icon
+          size="small"
+          variant="text"
+          aria-label="关闭编辑器"
+          class="flex-shrink-0"
+          @click="$emit('update:modelValue', false)"
+        >
           <v-icon>mdi-close</v-icon>
         </v-btn>
       </v-card-title>
@@ -28,10 +34,9 @@
         />
       </v-card-text>
       <v-divider />
-      <v-card-actions>
-        <v-spacer />
+      <v-card-actions class="flex-wrap justify-end">
         <v-btn variant="text" @click="$emit('update:modelValue', false)">取消</v-btn>
-        <v-btn color="primary" variant="flat" :loading="loading" @click="handleSave"> 保存 </v-btn>
+        <v-btn color="primary" variant="tonal" :loading="loading" @click="handleSave"> 保存 </v-btn>
         <v-btn color="primary" variant="flat" :loading="loading" @click="handleSaveAndClose">
           保存并关闭
         </v-btn>

@@ -6,14 +6,18 @@
           :color="filterVisible ? 'primary' : undefined"
           :aria-expanded="filterVisible"
           prepend-icon="mdi-filter-outline"
+          variant="tonal"
           @click="filterVisible = !filterVisible"
         >
           过滤
         </v-btn>
-        <v-btn color="primary" prepend-icon="mdi-refresh" @click="fetchLogs()"> 刷新 </v-btn>
+        <v-btn color="primary" variant="tonal" prepend-icon="mdi-refresh" @click="fetchLogs()">
+          刷新
+        </v-btn>
         <v-btn
           :color="autoRefresh ? 'primary' : undefined"
           prepend-icon="mdi-refresh-auto"
+          variant="tonal"
           @click="toggleAutoRefresh"
         >
           自动刷新: {{ autoRefresh ? '开启' : '关闭' }}

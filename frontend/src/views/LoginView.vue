@@ -5,14 +5,13 @@
         <v-card elevation="8">
           <v-card-title class="text-h5 text-center pa-6">登录</v-card-title>
           <v-card-text>
-            <v-form @submit.prevent="handleLogin">
+            <v-form class="d-flex flex-column ga-4" @submit.prevent="handleLogin">
               <v-text-field
                 v-model="username"
                 label="用户名"
                 prepend-inner-icon="mdi-account"
                 variant="outlined"
                 :disabled="loading"
-                class="mb-2"
               />
               <v-text-field
                 v-model="password"
@@ -21,7 +20,6 @@
                 prepend-inner-icon="mdi-lock"
                 variant="outlined"
                 :disabled="loading"
-                class="mb-2"
               />
               <v-btn
                 type="submit"
