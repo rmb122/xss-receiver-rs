@@ -390,6 +390,9 @@ export default { status: upstream.statusCode, data }
 - 编写脚本引擎处理器与模块：`.hjs`（HTTP）/ `.djs`（DNS）脚本、可复用 ESM 模块与 `.djson` 静态应答。
 - 通过后台 HTTP API 操作平台：上传脚本、创建 / 管理路由、拉取收到的请求日志。
 
+在后台的"系统管理"中打开"AI Skill"页签, 点击"下载 Skill"获取 `xss-receiver-skill.zip`.
+Claude 可直接上传 ZIP; 本地安装时, 解压后将 `xss-receiver/` 放入助手的 skills 目录.
+
 包含的文件：
 
 - `SKILL.md` 介绍临时 Webhook, 长期路由和日志查询.
@@ -397,14 +400,14 @@ export default { status: upstream.statusCode, data }
   与工具函数）与示例。
 - `admin-api.md`：后台 API（鉴权 / 文件 / 路由 / 日志）与 curl 端到端示例。
 
-在面板的"认证管理"中切换到"Token 管理", 为 AI 签发独立 token. 默认永久有效,
+在面板的"系统管理"中切换到"Token 管理", 为 AI 签发独立 token. 默认永久有效,
 也可以指定到期时间, 或限制为仅允许某个客户端 IP 调用. IP 限制支持单个 IPv4/IPv6 地址,
 留空表示不限制. 原文只在签发成功时显示一次. 普通用户管理自己的 token,
 管理员可以查看和撤销所有用户的 token. token 沿用所属账户的业务权限, 但不能新增/删除用户,
 修改密码或签发新 token; 这些操作必须通过账号密码登录后进行.
 token 撤销或所属账户被删除后失效, 服务重启, JWT 密钥变化和修改密码不会使其失效.
 
-让 AI 助手读取 `skills/xss-receiver/SKILL.md`, 并通过环境变量提供配置:
+让 AI 助手读取技能目录中的 `SKILL.md`, 并通过环境变量提供配置:
 
 ```bash
 export XSS_RECEIVER_CONFIG='{"api_base":"https://example.com/super_admin/api","token":"xrt_..."}'

@@ -137,7 +137,7 @@ mod tests {
     }
 
     async fn issue(app: &Router, jwt: &str, body: Value) -> anyhow::Result<Value> {
-        let response = call(app, request("POST", "/token", jwt, body)).await?;
+        let response = call(app, request("POST", "/system/token", jwt, body)).await?;
         anyhow::ensure!(
             response["code"] == 200,
             "token creation failed: {}",
@@ -163,7 +163,7 @@ mod tests {
                     "name": "past", "expires_at": Utc::now() - Duration::seconds(1),
                 }),
             ] {
-                let response = call(&app, request("POST", "/token", &jwt, body)).await?;
+                let response = call(&app, request("POST", "/system/token", &jwt, body)).await?;
                 anyhow::ensure!(response["code"] == 500);
             }
 
@@ -180,7 +180,11 @@ mod tests {
                     .await?;
                 anyhow::ensure!(stored == hash_token(token) && stored != token);
             }
-            let current = call(&app, request("GET", "/user/current", token, Value::Null)).await?;
+            let current = call(
+                &app,
+                request("GET", "/system/user/current", token, Value::Null),
+            )
+            .await?;
             anyhow::ensure!(current["payload"]["id"] == owner.id);
 
             let expiring = issue(
@@ -195,7 +199,7 @@ mod tests {
             anyhow::ensure!(
                 call(
                     &app,
-                    request("GET", "/user/current", expiring_token, Value::Null)
+                    request("GET", "/system/user/current", expiring_token, Value::Null)
                 )
                 .await?["code"]
                     == 200
@@ -210,12 +214,12 @@ mod tests {
             anyhow::ensure!(
                 call(
                     &app,
-                    request("GET", "/user/current", expiring_token, Value::Null)
+                    request("GET", "/system/user/current", expiring_token, Value::Null)
                 )
                 .await?["code"]
                     == 400
             );
-            let listing = call(&app, request("GET", "/token", &jwt, Value::Null)).await?;
+            let listing = call(&app, request("GET", "/system/token", &jwt, Value::Null)).await?;
             let records = listing["payload"].as_array().unwrap();
             anyhow::ensure!(records.len() == 2 && records[0]["id"] == expiring["id"]);
             anyhow::ensure!(
@@ -228,13 +232,17 @@ mod tests {
             anyhow::ensure!(
                 call(
                     &app,
-                    request("DELETE", "/token", &jwt, json!({"token_id": id}))
+                    request("DELETE", "/system/token", &jwt, json!({"token_id": id}))
                 )
                 .await?["payload"]
                     == true
             );
             anyhow::ensure!(
-                call(&app, request("GET", "/user/current", token, Value::Null)).await?["code"]
+                call(
+                    &app,
+                    request("GET", "/system/user/current", token, Value::Null)
+                )
+                .await?["code"]
                     == 400
             );
 
@@ -251,7 +259,7 @@ mod tests {
             let restarted = get_app_router(Context::new(&config, ctx.pool.clone()).await?);
             let current = call(
                 &restarted,
-                request("GET", "/user/current", token, Value::Null),
+                request("GET", "/system/user/current", token, Value::Null),
             )
             .await?;
             anyhow::ensure!(current["payload"]["username"] == "renamed");
@@ -264,7 +272,7 @@ mod tests {
             anyhow::ensure!(
                 call(
                     &restarted,
-                    request("GET", "/user/current", token, Value::Null)
+                    request("GET", "/system/user/current", token, Value::Null)
                 )
                 .await?["code"]
                     == 400
@@ -296,19 +304,28 @@ mod tests {
             let alice_secret = alice_token["token"].as_str().unwrap();
             let bob_secret = bob_token["token"].as_str().unwrap();
 
-            let own = call(&app, request("GET", "/token", alice_secret, Value::Null)).await?;
+            let own = call(
+                &app,
+                request("GET", "/system/token", alice_secret, Value::Null),
+            )
+            .await?;
             anyhow::ensure!(
                 own["payload"].as_array().unwrap().len() == 1
                     && own["payload"][0]["user_id"] == alice.id
             );
-            let all = call(&app, request("GET", "/token", admin, Value::Null)).await?;
+            let all = call(&app, request("GET", "/system/token", admin, Value::Null)).await?;
             anyhow::ensure!(all["payload"].as_array().unwrap().len() == 3);
             anyhow::ensure!(
-                call(&app, request("GET", "/user", alice_secret, Value::Null)).await?["code"]
+                call(
+                    &app,
+                    request("GET", "/system/user", alice_secret, Value::Null)
+                )
+                .await?["code"]
                     == 500
             );
             anyhow::ensure!(
-                call(&app, request("GET", "/user", admin, Value::Null)).await?["code"] == 200
+                call(&app, request("GET", "/system/user", admin, Value::Null)).await?["code"]
+                    == 200
             );
             anyhow::ensure!(
                 call(
@@ -334,7 +351,7 @@ mod tests {
                 &app,
                 request(
                     "POST",
-                    "/token",
+                    "/system/token",
                     alice_secret,
                     json!({"name": "another agent"}),
                 ),
@@ -346,7 +363,7 @@ mod tests {
             anyhow::ensure!(
                 call(
                     &app,
-                    request("DELETE", "/token", alice_secret, bob_id.clone())
+                    request("DELETE", "/system/token", alice_secret, bob_id.clone())
                 )
                 .await?["code"]
                     == 500
@@ -354,18 +371,19 @@ mod tests {
             anyhow::ensure!(
                 call(
                     &app,
-                    request("GET", "/user/current", bob_secret, Value::Null)
+                    request("GET", "/system/user/current", bob_secret, Value::Null)
                 )
                 .await?["code"]
                     == 200
             );
             anyhow::ensure!(
-                call(&app, request("DELETE", "/token", admin, bob_id)).await?["payload"] == true
+                call(&app, request("DELETE", "/system/token", admin, bob_id)).await?["payload"]
+                    == true
             );
             anyhow::ensure!(
                 call(
                     &app,
-                    request("GET", "/user/current", bob_secret, Value::Null)
+                    request("GET", "/system/user/current", bob_secret, Value::Null)
                 )
                 .await?["code"]
                     == 400
@@ -373,7 +391,7 @@ mod tests {
 
             let login = request(
                 "POST",
-                "/user/login",
+                "/system/user/login",
                 "",
                 json!({"username": "alice", "password": "password"}),
             );
@@ -384,19 +402,19 @@ mod tests {
                 .next()
                 .unwrap()
                 .to_owned();
-            let mut current = request("GET", "/user/current", "", Value::Null);
+            let mut current = request("GET", "/system/user/current", "", Value::Null);
             current.headers_mut().remove(header::AUTHORIZATION);
             current
                 .headers_mut()
                 .insert(header::COOKIE, cookie.parse()?);
             anyhow::ensure!(call(&app, current).await?["payload"]["id"] == alice.id);
 
-            let mut current = request("GET", "/user/current", "invalid", Value::Null);
+            let mut current = request("GET", "/system/user/current", "invalid", Value::Null);
             current
                 .headers_mut()
                 .insert(header::COOKIE, cookie.parse()?);
             anyhow::ensure!(call(&app, current).await?["code"] == 400);
-            let mut current = request("GET", "/user/current", "", Value::Null);
+            let mut current = request("GET", "/system/user/current", "", Value::Null);
             current
                 .headers_mut()
                 .insert(header::AUTHORIZATION, admin.parse()?);
@@ -421,7 +439,7 @@ mod tests {
                 &app,
                 request(
                     "POST",
-                    "/user",
+                    "/system/user",
                     &session,
                     json!({
                         "username": "session_user", "password": "original password",
@@ -435,14 +453,14 @@ mod tests {
             for (method, path, body) in [
                 (
                     "POST",
-                    "/user",
+                    "/system/user",
                     json!({"username": "blocked_user", "password": "password"}),
                 ),
-                ("DELETE", "/user", json!({"user_id": user_id})),
-                ("POST", "/token", json!({"name": "blocked token"})),
+                ("DELETE", "/system/user", json!({"user_id": user_id})),
+                ("POST", "/system/token", json!({"name": "blocked token"})),
                 (
                     "PATCH",
-                    "/user",
+                    "/system/user",
                     json!({"user_id": user_id, "password": "blocked password"}),
                 ),
             ] {
@@ -454,7 +472,8 @@ mod tests {
                 anyhow::ensure!(call(&app, attempt).await?["code"] == 500);
             }
 
-            let mut cookie_token = request("POST", "/token", "", json!({"name": "cookie token"}));
+            let mut cookie_token =
+                request("POST", "/system/token", "", json!({"name": "cookie token"}));
             cookie_token.headers_mut().remove(header::AUTHORIZATION);
             cookie_token
                 .headers_mut()
@@ -476,8 +495,12 @@ mod tests {
                 anyhow::ensure!(count == 1);
             }
 
-            let mut cookie_session =
-                request("POST", "/token", "", json!({"name": "session token"}));
+            let mut cookie_session = request(
+                "POST",
+                "/system/token",
+                "",
+                json!({"name": "session token"}),
+            );
             cookie_session.headers_mut().remove(header::AUTHORIZATION);
             cookie_session
                 .headers_mut()
@@ -488,7 +511,7 @@ mod tests {
                     &app,
                     request(
                         "PATCH",
-                        "/user",
+                        "/system/user",
                         &session,
                         json!({
                             "user_id": user_id, "password": "new password",
@@ -501,7 +524,12 @@ mod tests {
             anyhow::ensure!(
                 call(
                     &app,
-                    request("DELETE", "/user", &session, json!({"user_id": user_id}))
+                    request(
+                        "DELETE",
+                        "/system/user",
+                        &session,
+                        json!({"user_id": user_id})
+                    )
                 )
                 .await?["payload"]
                     == true
@@ -521,7 +549,7 @@ mod tests {
                 &app,
                 request(
                     "POST",
-                    "/token",
+                    "/system/token",
                     &admin,
                     json!({
                         "name": "invalid", "allowed_ip": "192.0.2.999",
@@ -551,12 +579,12 @@ mod tests {
                 .await?;
                 let token = issued["token"].as_str().unwrap();
                 let matching = with_peer(
-                    request("GET", "/user/current", token, Value::Null),
+                    request("GET", "/system/user/current", token, Value::Null),
                     matching_peer,
                 );
                 anyhow::ensure!(call(&app, matching).await?["code"] == 200);
                 let other = with_peer(
-                    request("GET", "/user/current", token, Value::Null),
+                    request("GET", "/system/user/current", token, Value::Null),
                     other_peer,
                 );
                 anyhow::ensure!(call(&app, other).await?["code"] == 400);
@@ -570,7 +598,7 @@ mod tests {
             .await?;
             let mut unknown = request(
                 "GET",
-                "/user/current",
+                "/system/user/current",
                 restricted["token"].as_str().unwrap(),
                 Value::Null,
             );
@@ -588,7 +616,7 @@ mod tests {
             anyhow::ensure!(unrestricted["allowed_ip"].is_null());
             let mut unknown = request(
                 "GET",
-                "/user/current",
+                "/system/user/current",
                 unrestricted["token"].as_str().unwrap(),
                 Value::Null,
             );
@@ -615,7 +643,7 @@ mod tests {
             .await?;
             let token = issued["token"].as_str().unwrap();
 
-            let mut forged = request("GET", "/user/current", token, Value::Null);
+            let mut forged = request("GET", "/system/user/current", token, Value::Null);
             forged
                 .headers_mut()
                 .insert("x-real-client", "192.0.2.10:12345".parse()?);
@@ -627,14 +655,14 @@ mod tests {
             let mut config = (*ctx.config).clone();
             config.http_server.real_addr_header = "x-real-client".into();
             let proxied = get_app_router(Context::new(&config, ctx.pool.clone()).await?);
-            let mut matching = request("GET", "/user/current", token, Value::Null);
+            let mut matching = request("GET", "/system/user/current", token, Value::Null);
             matching
                 .headers_mut()
                 .insert("x-real-client", "192.0.2.10:12345".parse()?);
             anyhow::ensure!(call(&proxied, matching).await?["code"] == 200);
 
             let mut other = with_peer(
-                request("GET", "/user/current", token, Value::Null),
+                request("GET", "/system/user/current", token, Value::Null),
                 "192.0.2.10:12345",
             );
             other
@@ -642,7 +670,7 @@ mod tests {
                 .insert("x-real-client", "192.0.2.11:12345".parse()?);
             anyhow::ensure!(call(&proxied, other).await?["code"] == 400);
 
-            let mut malformed = request("GET", "/user/current", token, Value::Null);
+            let mut malformed = request("GET", "/system/user/current", token, Value::Null);
             malformed
                 .headers_mut()
                 .insert("x-real-client", "not-an-address".parse()?);

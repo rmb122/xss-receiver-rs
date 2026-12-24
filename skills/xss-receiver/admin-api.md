@@ -33,22 +33,22 @@ needed. A bare token is also accepted. The Authorization header takes precedence
 `authorization` cookie, even if the header contains an invalid token.
 
 ```bash
-curl -s -H "Authorization: Bearer $TOKEN" "$BASE/user/current"
+curl -s -H "Authorization: Bearer $TOKEN" "$BASE/system/user/current"
 ```
 
 Alternatively, when the human supplies username/password credentials:
 
-1. `POST $BASE/user/login` with body `{"username":"...","password":"..."}`.
+1. `POST $BASE/system/user/login` with body `{"username":"...","password":"..."}`.
 2. On success, `Set-Cookie: authorization=<jwt>; Path=<admin_prefix>; HttpOnly` contains the JWT; it
    is not returned in `payload`.
 3. Send that cookie or use its JWT value as `$TOKEN` in the examples below.
 
 ```bash
 # Optional password login: save and reuse the cookie.
-curl -s -c cookies.txt -X POST "$BASE/user/login" \
+curl -s -c cookies.txt -X POST "$BASE/system/user/login" \
   -H 'Content-Type: application/json' \
   -d '{"username":"admin","password":"<password>"}'
-curl -s -b cookies.txt "$BASE/user/current"
+curl -s -b cookies.txt "$BASE/system/user/current"
 ```
 
 ## Webhooks
@@ -222,7 +222,7 @@ JSON
 | GET    | `/http_log?page=&page_size=&filter=&timezone=` | Filtered HTTP request logs, newest first |
 | GET    | `/http_log/{id}/raw_body`                      | Raw request body of one log (binary)     |
 | GET    | `/dns_log?page=&page_size=&filter=&timezone=`  | Filtered DNS query logs, newest first    |
-| GET    | `/system_log?page=&page_size=`                 | System logs (logins, etc.)               |
+| GET    | `/system/logs?page=&page_size=`                | System logs (logins, etc.)               |
 
 Main HTTP log fields: `id`, `client_ip`, `client_port`, `location`, `method`, `path`, `raw_query`,
 `parsed_query`, `header`, `parsed_body_type`, `parsed_body`, `file`, `extra_info`, `error_log`,

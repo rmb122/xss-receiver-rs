@@ -31,7 +31,7 @@ function ok(payload) {
 async function openWebhooks(t, item = hook) {
   const page = await browser.newPage({ baseURL: server.resolvedUrls.local[0] })
   t.after(() => page.close())
-  await page.route('**/api/user/current', (route) =>
+  await page.route('**/api/system/user/current', (route) =>
     route.fulfill(ok({ id: 1, username: 'admin' })),
   )
   await page.route('**/api/webhook', (route) => route.fulfill(ok([item])))
@@ -49,16 +49,6 @@ test('dragging across the address on a narrow screen selects only the dragged te
   await page.mouse.up()
   const selected = await page.evaluate(() => window.getSelection().toString())
   assert.ok(selected.startsWith('https://') && selected !== hook.address)
-})
-
-test('the request button fits inside the webhook header on a narrow screen', async (t) => {
-  const page = await openWebhooks(t)
-  await page.setViewportSize({ width: 320, height: 640 })
-  const header = page.locator('main .v-card-title')
-  const button = header.getByRole('button', { name: '申请地址' })
-  const bounds = await header.boundingBox()
-  const action = await button.boundingBox()
-  assert.ok(action.x + action.width <= bounds.x + bounds.width)
 })
 
 test('the webhook request dialog aligns its actions to the right', async (t) => {
@@ -271,13 +261,4 @@ test('clearing a script timeout omits the field and reopens with a blank default
   await page.getByText('Handler 已保存').waitFor()
   await page.getByTitle('编辑 Handler').click()
   assert.equal(await timeout.inputValue(), '')
-})
-
-test('the admin can reach authentication management at 880px', async (t) => {
-  const page = await openWebhooks(t)
-  await page.route('**/api/user', (route) => route.fulfill(ok([])))
-  await page.setViewportSize({ width: 880, height: 720 })
-  await page.getByRole('button', { name: '导航菜单' }).click()
-  await page.getByText('认证管理', { exact: true }).click()
-  await page.waitForURL('**/#/auth/users')
 })

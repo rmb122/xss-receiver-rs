@@ -1,20 +1,14 @@
 <template>
   <v-container fluid>
     <v-card>
-      <v-card-title class="d-flex flex-wrap align-center ga-2">
-        <span class="d-flex align-center ga-2">
-          <v-icon>mdi-webhook</v-icon>
-          Webhook
-        </span>
-        <div class="d-flex ga-2 ml-auto">
-          <v-btn color="primary" prepend-icon="mdi-refresh" :loading="loading" @click="refresh">
-            刷新
-          </v-btn>
-          <v-btn color="primary" prepend-icon="mdi-plus" :disabled="loading" @click="openCreate">
-            申请地址
-          </v-btn>
-        </div>
-      </v-card-title>
+      <PageHeader title="Webhook" icon="mdi-webhook">
+        <v-btn color="primary" prepend-icon="mdi-refresh" :loading="loading" @click="refresh">
+          刷新
+        </v-btn>
+        <v-btn color="primary" prepend-icon="mdi-plus" :disabled="loading" @click="openCreate">
+          申请地址
+        </v-btn>
+      </PageHeader>
 
       <v-data-table
         :headers="headers"
@@ -167,6 +161,7 @@
 </template>
 
 <script setup lang="ts">
+import PageHeader from '@/components/PageHeader.vue'
 import { computed, onMounted, ref, shallowRef } from 'vue'
 import type { DataTableHeader } from 'vuetify'
 import { createWebhook, deleteWebhook, getWebhook, getWebhooks, updateWebhook } from '@/api/webhook'

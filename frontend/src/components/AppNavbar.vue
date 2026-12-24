@@ -1,5 +1,5 @@
 <template>
-  <v-app-bar color="primary" density="comfortable">
+  <v-app-bar color="primary" density="comfortable" class="pr-3">
     <v-app-bar-title>
       <v-icon icon="mdi-mailbox-outline" class="mr-3" />XSS Receiver
     </v-app-bar-title>
@@ -35,9 +35,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useMediaQuery } from '@vueuse/core'
-import { useUserStore } from '@/stores/user'
 
-const userStore = useUserStore()
 const showPrimary = useMediaQuery('(min-width: 54rem)')
 const showAll = useMediaQuery('(min-width: 76rem)')
 
@@ -48,17 +46,14 @@ const primaryLinks = [
   { to: '/dns-routes', icon: 'mdi-routes', title: 'DNS 路由' },
   { to: '/webhooks', icon: 'mdi-webhook', title: 'Webhook' },
 ]
-const allLinks = computed(() => {
-  const links = [...primaryLinks, { to: '/files', icon: 'mdi-folder-multiple', title: '文件管理' }]
-  if (userStore.isAdmin) {
-    links.push({ to: '/system-log', icon: 'mdi-text-box-outline', title: '系统日志' })
-  }
-  links.push({ to: '/auth', icon: 'mdi-shield-account-outline', title: '认证管理' })
-  return links
-})
+const allLinks = [
+  ...primaryLinks,
+  { to: '/files', icon: 'mdi-folder-multiple', title: '文件管理' },
+  { to: '/system', icon: 'mdi-cog-outline', title: '系统管理' },
+]
 const toolbarLinks = computed(() => {
-  if (showAll.value) return allLinks.value
+  if (showAll.value) return allLinks
   return showPrimary.value ? primaryLinks : []
 })
-const menuLinks = computed(() => allLinks.value.slice(toolbarLinks.value.length))
+const menuLinks = computed(() => allLinks.slice(toolbarLinks.value.length))
 </script>

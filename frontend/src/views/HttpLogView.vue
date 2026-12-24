@@ -1,15 +1,11 @@
 <template>
   <v-container fluid>
     <v-card>
-      <v-card-title class="d-flex align-center">
-        <v-icon class="mr-2">mdi-web</v-icon>
-        HTTP 日志
-        <v-spacer />
+      <PageHeader title="HTTP 日志" icon="mdi-web">
         <v-btn
           :color="filterVisible ? 'primary' : undefined"
           :aria-expanded="filterVisible"
           prepend-icon="mdi-filter-outline"
-          class="mr-2"
           @click="filterVisible = !filterVisible"
         >
           过滤
@@ -19,11 +15,10 @@
           :color="autoRefresh ? 'primary' : undefined"
           prepend-icon="mdi-refresh-auto"
           @click="toggleAutoRefresh"
-          class="ml-2"
         >
           自动刷新: {{ autoRefresh ? '开启' : '关闭' }}
         </v-btn>
-      </v-card-title>
+      </PageHeader>
       <LogFilterBar
         v-model="filterInput"
         kind="http"
@@ -239,6 +234,7 @@ import type { DataTableHeader } from 'vuetify'
 import { formatTime } from '@/utils/format'
 import { useLogTable } from '@/composables/useLogTable'
 import LogFilterBar from '@/components/LogFilterBar.vue'
+import PageHeader from '@/components/PageHeader.vue'
 
 const headers: DataTableHeader[] = [
   { title: '', key: 'data-table-expand', width: '40px', align: 'center' },

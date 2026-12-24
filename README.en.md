@@ -427,6 +427,11 @@ platform's capabilities **even without access to this repository's source**:
 - Operate the platform via the admin HTTP API: upload scripts, create/manage routes, and fetch
   received request logs.
 
+Open **System management > AI Skill** in the admin panel and click **Download Skill** to get
+`xss-receiver-skill.zip`.
+Upload the ZIP to Claude, or extract `xss-receiver/` into your assistant's skills directory for local
+use.
+
 Files:
 
 - `SKILL.md`: entry point covering temporary webhooks, long-lived routes and log queries.
@@ -434,7 +439,7 @@ Files:
   helpers) with examples.
 - `admin-api.md`: admin API (auth / files / routes / logs) with an end-to-end curl example.
 
-Open **Authentication management > Token management** in the panel to issue a dedicated AI token.
+Open **System management > Token management** in the panel to issue a dedicated AI token.
 Tokens default to no expiry, or you can specify an expiration time. You can also restrict a token to
 one IPv4/IPv6 client address; leave the IP field empty for no restriction. The secret is shown only
 once. Users manage their own tokens; the administrator can view and revoke all users' tokens. Tokens
@@ -442,7 +447,7 @@ follow their owner's permissions except that creating/deleting users, changing p
 issuing new tokens require a password-login session. Tokens stop working on revocation or account
 deletion. Restarts, JWT key changes, and password changes do not invalidate them.
 
-Point your AI assistant at `skills/xss-receiver/SKILL.md` and provide configuration through:
+Point your AI assistant at the skill directory's `SKILL.md` and provide configuration through:
 
 ```bash
 export XSS_RECEIVER_CONFIG='{"api_base":"https://example.com/super_admin/api","token":"xrt_..."}'

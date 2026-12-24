@@ -9,8 +9,9 @@ import WebhookView from '@/views/WebhookView.vue'
 import FileView from '@/views/FileView.vue'
 import SystemLogView from '@/views/SystemLogView.vue'
 import UserView from '@/views/UserView.vue'
-import AuthView from '@/views/AuthView.vue'
+import SystemView from '@/views/SystemView.vue'
 import TokenView from '@/views/TokenView.vue'
+import SkillView from '@/views/SkillView.vue'
 
 const router = createRouter({
   history: createWebHashHistory(import.meta.env.BASE_URL),
@@ -51,18 +52,19 @@ const router = createRouter({
       component: FileView,
     },
     {
-      path: '/system-log',
-      name: 'systemLog',
-      component: SystemLogView,
-      meta: { requiresAdmin: true },
-    },
-    {
-      path: '/auth',
-      component: AuthView,
+      path: '/system',
+      component: SystemView,
       children: [
-        { path: '', redirect: '/auth/users' },
+        { path: '', redirect: '/system/users' },
         { path: 'users', name: 'users', component: UserView },
         { path: 'tokens', name: 'tokens', component: TokenView },
+        { path: 'skill', name: 'skill', component: SkillView },
+        {
+          path: 'logs',
+          name: 'systemLog',
+          component: SystemLogView,
+          meta: { requiresAdmin: true },
+        },
       ],
     },
   ],

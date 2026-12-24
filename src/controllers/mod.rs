@@ -29,7 +29,7 @@ mod http_log;
 mod http_route;
 mod index;
 mod log_query;
-mod system_log;
+mod system;
 #[cfg(test)]
 mod test_support;
 mod token;
@@ -145,7 +145,8 @@ const OPEN_API_URL: &str = "/api-docs/openapi.json";
 
 pub fn get_app_router(context: Context) -> Router<()> {
     let user_router = OpenApiRouter::new()
-        .routes(routes!(user::login, user::current))
+        .routes(routes!(user::login))
+        .routes(routes!(user::current))
         .routes(routes!(user::create_user))
         .routes(routes!(user::get_users))
         .routes(routes!(user::delete_user))
@@ -175,7 +176,11 @@ pub fn get_app_router(context: Context) -> Router<()> {
 
     let dns_log_router = OpenApiRouter::new().routes(routes!(dns_log::get_dns_logs));
 
-    let system_log_router = OpenApiRouter::new().routes(routes!(system_log::get_system_logs));
+    let system_router = OpenApiRouter::new()
+        .nest("/user", user_router)
+        .nest("/token", token_router)
+        .routes(routes!(system::get_system_logs))
+        .routes(routes!(system::download_skill));
 
     let webhook_router = OpenApiRouter::new()
         .routes(routes!(webhook::create, webhook::list))
@@ -198,13 +203,11 @@ pub fn get_app_router(context: Context) -> Router<()> {
 
     let (mut admin_api_router, mut openapi) = OpenApiRouter::new()
         .nest("/webhook", webhook_router)
-        .nest("/user", user_router)
-        .nest("/token", token_router)
         .nest("/http_route", http_route_router)
         .nest("/http_log", http_log_router)
         .nest("/dns_route", dns_route_router)
         .nest("/dns_log", dns_log_router)
-        .nest("/system_log", system_log_router)
+        .nest("/system", system_router)
         .nest("/file", file_router)
         .split_for_parts();
 

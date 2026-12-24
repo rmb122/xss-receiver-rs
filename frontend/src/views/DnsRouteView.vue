@@ -1,23 +1,13 @@
 <template>
   <v-container fluid>
     <v-card>
-      <v-card-title class="d-flex align-center">
-        <v-icon class="mr-2">mdi-routes</v-icon>
-        DNS 路由
-        <v-spacer />
+      <PageHeader title="DNS 路由" icon="mdi-routes">
         <v-btn color="primary" prepend-icon="mdi-refresh" @click="fetchRoutes">刷新</v-btn>
-        <v-btn
-          color="primary"
-          prepend-icon="mdi-format-list-group"
-          @click="toggleGroupBy"
-          class="ml-2"
-        >
+        <v-btn color="primary" prepend-icon="mdi-format-list-group" @click="toggleGroupBy">
           {{ groupByEnabled ? '平铺显示' : '分组显示' }}
         </v-btn>
-        <v-btn color="primary" prepend-icon="mdi-plus" @click="openCreateDialog" class="ml-2">
-          新建路由
-        </v-btn>
-      </v-card-title>
+        <v-btn color="primary" prepend-icon="mdi-plus" @click="openCreateDialog"> 新建路由 </v-btn>
+      </PageHeader>
 
       <v-data-table
         :headers="computedHeaders"
@@ -197,6 +187,7 @@
 </template>
 
 <script setup lang="ts">
+import PageHeader from '@/components/PageHeader.vue'
 import { ref, computed, onMounted, nextTick } from 'vue'
 import { useStorage } from '@vueuse/core'
 import { getAllDnsRoutes, createDnsRoute, updateDnsRoute, deleteDnsRoute } from '@/api/dnsRoute'

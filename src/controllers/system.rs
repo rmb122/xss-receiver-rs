@@ -1,15 +1,18 @@
-use axum::extract::{Query, State};
+use axum::{
+    extract::{Query, State},
+    http::header,
+    response::IntoResponse,
+};
 use serde::{Deserialize, Serialize};
 
-use crate::controllers::{auth::AuthenticatedUser, user::check_admin};
+use super::{AppError, Context, auth::AuthenticatedUser, user::check_admin};
 use crate::{
-    Context,
-    controllers::AppError,
     db::system_log::{helper::get_system_logs_paginated, model::SystemLog},
     utils::response::Response,
 };
 
-// 分页响应
+const SKILL_ARCHIVE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/xss-receiver-skill.zip"));
+
 #[derive(Serialize, Deserialize, utoipa::ToSchema)]
 pub struct PaginatedSystemLogResponse {
     pub data: Vec<SystemLog>,
@@ -18,7 +21,6 @@ pub struct PaginatedSystemLogResponse {
     pub page_size: i64,
 }
 
-// 分页查询请求
 #[derive(Deserialize, utoipa::ToSchema, utoipa::IntoParams)]
 pub struct PaginatedRequest {
     #[serde(default = "default_page")]
@@ -35,8 +37,8 @@ fn default_page_size() -> i64 {
     20
 }
 
-/// 获取系统日志列表
-#[utoipa::path(get, path = "/", params(PaginatedRequest), responses((status = OK, body = Response<PaginatedSystemLogResponse>)))]
+/// List system logs.
+#[utoipa::path(get, path = "/logs", params(PaginatedRequest), responses((status = OK, body = Response<PaginatedSystemLogResponse>)))]
 pub async fn get_system_logs(
     State(ctx): State<Context>,
     AuthenticatedUser { user, .. }: AuthenticatedUser,
@@ -44,7 +46,6 @@ pub async fn get_system_logs(
 ) -> Result<Response<PaginatedSystemLogResponse>, AppError> {
     check_admin(&user)?;
 
-    // 验证分页参数
     if request.page < 1 {
         return Err(anyhow::anyhow!("page must be greater than 0").into());
     }
@@ -63,5 +64,24 @@ pub async fn get_system_logs(
             page: request.page,
             page_size: request.page_size,
         }),
+    )
+}
+
+/// Download the bundled Agent Skill.
+#[utoipa::path(
+    get,
+    path = "/skill",
+    responses((status = OK, description = "Agent Skill ZIP archive", body = Vec<u8>, content_type = "application/zip"))
+)]
+pub async fn download_skill(_user: AuthenticatedUser) -> impl IntoResponse {
+    (
+        [
+            (header::CONTENT_TYPE, "application/zip"),
+            (
+                header::CONTENT_DISPOSITION,
+                "attachment; filename=\"xss-receiver-skill.zip\"",
+            ),
+        ],
+        SKILL_ARCHIVE,
     )
 }

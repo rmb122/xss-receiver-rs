@@ -1,5 +1,5 @@
 <template>
-  <AuthCard>
+  <SystemCard>
     <template #actions>
       <v-btn
         v-if="userStore.isAdmin"
@@ -48,7 +48,7 @@
 
       <template #bottom />
     </v-data-table>
-  </AuthCard>
+  </SystemCard>
 
   <!-- Create/edit dialog -->
   <v-dialog v-model="dialogVisible" max-width="500">
@@ -89,7 +89,7 @@ import { getAllUsers, createUser, updateUser, deleteUser } from '@/api/user'
 import { useUserStore } from '@/stores/user'
 import { showSuccessToast } from '@/utils/toast'
 import ConfirmDialog from '@/components/ConfirmDialog.vue'
-import AuthCard from '@/components/AuthCard.vue'
+import SystemCard from '@/components/SystemCard.vue'
 import type { UserResponse } from '@/types/user'
 import type { DataTableHeader } from 'vuetify'
 import { formatTime } from '@/utils/format'

@@ -1,15 +1,11 @@
 <template>
   <v-container fluid>
     <v-card>
-      <v-card-title class="d-flex align-center">
-        <v-icon class="mr-2">mdi-dns-outline</v-icon>
-        DNS 日志
-        <v-spacer />
+      <PageHeader title="DNS 日志" icon="mdi-dns-outline">
         <v-btn
           :color="filterVisible ? 'primary' : undefined"
           :aria-expanded="filterVisible"
           prepend-icon="mdi-filter-outline"
-          class="mr-2"
           @click="filterVisible = !filterVisible"
         >
           过滤
@@ -19,11 +15,10 @@
           :color="autoRefresh ? 'primary' : undefined"
           prepend-icon="mdi-refresh-auto"
           @click="toggleAutoRefresh"
-          class="ml-2"
         >
           自动刷新: {{ autoRefresh ? '开启' : '关闭' }}
         </v-btn>
-      </v-card-title>
+      </PageHeader>
       <LogFilterBar
         v-model="filterInput"
         kind="dns"
@@ -113,6 +108,7 @@ import JsonHighlight from '@/components/JsonHighlight.vue'
 import { formatTime } from '@/utils/format'
 import { useLogTable } from '@/composables/useLogTable'
 import LogFilterBar from '@/components/LogFilterBar.vue'
+import PageHeader from '@/components/PageHeader.vue'
 
 const headers: DataTableHeader[] = [
   { title: '', key: 'data-table-expand', width: '40px', align: 'center' },

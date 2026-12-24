@@ -1,5 +1,5 @@
 <template>
-  <AuthCard>
+  <SystemCard>
     <template #actions>
       <v-btn color="primary" prepend-icon="mdi-plus" :disabled="loading" @click="openCreateDialog">
         签发 token
@@ -37,7 +37,7 @@
       </template>
       <template #bottom />
     </v-data-table>
-  </AuthCard>
+  </SystemCard>
 
   <v-dialog v-model="dialogVisible" :persistent="saving" max-width="560">
     <v-card>
@@ -108,7 +108,7 @@ import type { DataTableHeader } from 'vuetify'
 import { VForm } from 'vuetify/components'
 import { createToken, deleteToken, getTokens } from '@/api/token'
 import ConfirmDialog from '@/components/ConfirmDialog.vue'
-import AuthCard from '@/components/AuthCard.vue'
+import SystemCard from '@/components/SystemCard.vue'
 import type { TokenInfo } from '@/types/token'
 import { formatTime } from '@/utils/format'
 import { showErrorToast, showSuccessToast } from '@/utils/toast'

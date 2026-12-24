@@ -436,6 +436,7 @@ defineExpose({ requestClose, getContent })
   align-items: center;
   padding: 6px 10px;
   border-right: 1px solid rgba(0, 0, 0, 0.08);
+  border-bottom: 2px solid transparent;
   cursor: pointer;
   user-select: none;
   background-color: #ececec;
@@ -444,7 +445,7 @@ defineExpose({ requestClose, getContent })
 }
 .tab.active {
   background-color: #ffffff;
-  border-bottom: 2px solid #1976d2;
+  border-bottom-color: #1976d2;
 }
 .tab.dragging {
   opacity: 0.5;

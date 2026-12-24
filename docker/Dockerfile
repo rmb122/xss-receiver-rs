@@ -58,6 +58,8 @@ COPY --from=frontend-builder /app/frontend/dist/ frontend/dist/
 COPY src/ src/
 COPY migrations/ migrations/
 COPY diesel.toml ./
+COPY build.rs ./
+COPY skills/xss-receiver/ skills/xss-receiver/
 
 # The real sources can retain mtimes older than the cached dummy build. Touch
 # the crate root so Cargo cannot treat the dummy binary as up to date.
