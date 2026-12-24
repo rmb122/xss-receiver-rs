@@ -17,7 +17,7 @@ pub struct DnsLog {
     #[schema(value_type = serde_json::Value)]
     pub extra_info: diesel_bytea::Json<serde_json::Value>,
     pub error_log: Option<String>,
-    pub webhook_id: Option<String>,
+    pub webhook_id: Option<i32>,
     pub create_time: chrono::DateTime<chrono::Utc>,
 }
 
@@ -33,5 +33,5 @@ pub struct NewDnsLog {
     pub query_class: String,
     pub extra_info: diesel_bytea::Json<serde_json::Value>,
     pub error_log: Option<String>,
-    pub webhook_id: Option<String>,
+    pub webhook_id: Option<i32>,
 }

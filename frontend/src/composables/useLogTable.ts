@@ -23,11 +23,11 @@ interface UseLogTableOptions<T extends LogRecord> {
 }
 
 function webhookFilter(id: unknown) {
-  return typeof id === 'string' && /^[0-9a-f]{16}$/.test(id) ? `webhook_id = "${id}"` : ''
+  return typeof id === 'string' && /^-?\d+$/.test(id) ? `webhook_id = ${id}` : ''
 }
 
 function webhookId(filter: string) {
-  return /^webhook_id\s*=\s*(["'])([0-9a-f]{16})\1$/.exec(filter)?.[2]
+  return /^webhook_id\s*=\s*(-?\d+)$/.exec(filter)?.[1]
 }
 
 export function useLogTable<T extends LogRecord>(options: UseLogTableOptions<T>) {

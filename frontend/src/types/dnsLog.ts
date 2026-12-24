@@ -7,7 +7,7 @@ export interface DnsLog {
   query_type: string
   query_class: string
   extra_info: any
-  webhook_id: string | null
+  webhook_id: number | null
   error_log: string | null
   create_time: string
 }

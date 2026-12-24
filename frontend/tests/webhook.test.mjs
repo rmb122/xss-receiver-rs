@@ -3,8 +3,14 @@ import { after, before, test } from 'node:test'
 import { chromium } from 'playwright-core'
 import { preview } from 'vite'
 
-const id = '0123456789abcdef'
-const hook = { id, protocol: 'HTTP', address: `https://example.com/${id}`, handler_kind: 'STATIC' }
+const id = 1
+const slug = '0123456789abcdef'
+const hook = {
+  id,
+  protocol: 'HTTP',
+  address: `https://example.com/${slug}`,
+  handler_kind: 'STATIC',
+}
 let server
 let browser
 
@@ -86,7 +92,7 @@ test('the webhook form sends zero and omits a cleared lifetime', async (t) => {
     if (route.request().postDataJSON().ttl === 0) {
       return route.fulfill({ json: { code: 500, msg: 'Invalid lifetime', payload: null } })
     }
-    return route.fulfill(ok({ ...hook, id: 'fedcba9876543210' }))
+    return route.fulfill(ok({ ...hook, id: 2, address: 'https://example.com/fedcba9876543210' }))
   })
   await ttl.fill('0')
   const zero = page.waitForRequest('**/api/webhook')
@@ -119,21 +125,44 @@ test('late list and detail responses cannot restore a released webhook', async (
   assert.equal(await page.getByText('编辑 HTTP Handler').count(), 0)
 })
 
+test('nullable webhook filters suggest null only for equality comparisons', async (t) => {
+  const page = await openWebhooks(t)
+  await page.route('**/api/http_log?*', (route) => route.fulfill(ok({ data: [], total: 0 })))
+  await page.getByTitle('查看日志').click()
+  await page.getByText('暂无日志数据').waitFor()
+  const editor = page.locator('.filter-editor .monaco-editor')
+  const suggestions = page.locator('.suggest-widget.visible')
+  for (const [expression, expectsNull] of [
+    ['webhook_id > ', false],
+    ['webhook_id = ', true],
+    ['webhook_id != ', true],
+  ]) {
+    await page.keyboard.press('Escape')
+    await suggestions.waitFor({ state: 'hidden' })
+    await editor.click()
+    await page.keyboard.press('ControlOrMeta+a')
+    await page.keyboard.insertText(expression)
+    await page.keyboard.press('Control+Space')
+    await suggestions.getByText('整数', { exact: true }).waitFor()
+    assert.equal(await suggestions.getByText('null', { exact: true }).count(), expectsNull ? 1 : 0)
+  }
+})
+
 test('reloading after a manual filter change requests the new webhook', async (t) => {
   const page = await openWebhooks(t)
   const logs = '**/api/http_log?*'
   await page.route(logs, (route) => route.fulfill(ok({ data: [], total: 0 })))
   await page.getByTitle('查看日志').click()
   await page.getByText('暂无日志数据').waitFor()
-  const next = 'fedcba9876543210'
+  const next = 2
   await page.locator('.filter-editor .monaco-editor').click()
   await page.keyboard.press('ControlOrMeta+a')
-  await page.keyboard.insertText(`webhook_id = "${next}"`)
+  await page.keyboard.insertText(`webhook_id = ${next}`)
   await page.getByRole('button', { name: '应用' }).click()
   await page.waitForURL(`**/#/?webhook_id=${next}`)
   const request = page.waitForRequest(logs)
   await page.reload()
-  assert.equal(new URL((await request).url()).searchParams.get('filter'), `webhook_id = "${next}"`)
+  assert.equal(new URL((await request).url()).searchParams.get('filter'), `webhook_id = ${next}`)
 })
 
 test('refresh uses the restored webhook while the Back request is pending', async (t) => {
@@ -159,7 +188,7 @@ test('refresh uses the restored webhook while the Back request is pending', asyn
   await Promise.all([page.waitForRequest(logs), page.goBack()])
   const refresh = page.waitForRequest(logs)
   await page.getByRole('button', { name: '刷新', exact: true }).click()
-  assert.equal(new URL((await refresh).url()).searchParams.get('filter'), `webhook_id = "${id}"`)
+  assert.equal(new URL((await refresh).url()).searchParams.get('filter'), `webhook_id = ${id}`)
   await pending.fulfill(empty)
 })
 
@@ -189,7 +218,7 @@ test('switching HTTP handler type keeps the settings field the same width', asyn
 })
 
 test('switching DNS handler type keeps the selector the same width', async (t) => {
-  const dns = { ...hook, protocol: 'DNS', address: `${id}.example.com`, handler: '' }
+  const dns = { ...hook, protocol: 'DNS', address: `${slug}.example.com`, handler: '' }
   const page = await openWebhooks(t, dns)
   await page.route('**/api/webhook/*', (route) => route.fulfill(ok(dns)))
   await page.getByTitle('编辑 Handler').click()

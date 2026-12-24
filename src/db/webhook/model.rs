@@ -49,11 +49,12 @@ pub enum WebhookHandlerKind {
     Script,
 }
 
-#[derive(Queryable, Selectable, Serialize, utoipa::ToSchema)]
+#[derive(Queryable, Selectable)]
 #[diesel(table_name = webhook)]
 #[diesel(check_for_backend(diesel::pg::Pg))]
 pub struct WebhookInfo {
-    pub id: String,
+    pub id: i32,
+    pub slug: String,
     pub protocol: Protocol,
     pub handler_kind: WebhookHandlerKind,
     /// Script timeout in milliseconds. Zero uses the server default.

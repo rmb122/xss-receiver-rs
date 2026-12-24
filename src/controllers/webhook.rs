@@ -6,6 +6,7 @@ use axum::{
     extract::{Path, State},
     http::HeaderValue,
 };
+use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
 use super::{AppError, Context, auth::AuthenticatedUser};
@@ -56,8 +57,14 @@ pub struct ReplaceHandler {
 
 #[derive(Serialize, utoipa::ToSchema)]
 pub struct WebhookSummary {
-    #[serde(flatten)]
-    info: WebhookInfo,
+    id: i32,
+    protocol: Protocol,
+    handler_kind: WebhookHandlerKind,
+    /// Script timeout in milliseconds. Zero uses the server default.
+    timeout: i32,
+    content_type: Option<String>,
+    create_time: DateTime<Utc>,
+    expires_at: DateTime<Utc>,
     /// Unavailable when the protocol was disabled after creation.
     address: Option<String>,
 }
@@ -65,10 +72,19 @@ pub struct WebhookSummary {
 impl WebhookSummary {
     fn new(info: WebhookInfo, config: &StartupConfig) -> Self {
         let address = public_base(config, info.protocol).map(|base| match info.protocol {
-            Protocol::Http => format!("{base}/{}", info.id),
-            Protocol::Dns => format!("{}.{base}", info.id),
+            Protocol::Http => format!("{base}/{}", info.slug),
+            Protocol::Dns => format!("{}.{base}", info.slug),
         });
-        Self { info, address }
+        Self {
+            id: info.id,
+            protocol: info.protocol,
+            handler_kind: info.handler_kind,
+            timeout: info.timeout,
+            content_type: info.content_type,
+            create_time: info.create_time,
+            expires_at: info.expires_at,
+            address,
+        }
     }
 }
 
@@ -119,14 +135,14 @@ pub async fn list(
 }
 
 /// Get a live webhook including its handler.
-#[utoipa::path(get, path = "/{id}", params(("id" = String, Path)), responses((status = OK, body = Response<WebhookDetail>)))]
+#[utoipa::path(get, path = "/{id}", params(("id" = i32, Path)), responses((status = OK, body = Response<WebhookDetail>)))]
 pub async fn get(
     State(ctx): State<Context>,
     _user: AuthenticatedUser,
-    Path(id): Path<String>,
+    Path(id): Path<i32>,
 ) -> Result<Response<WebhookDetail>, AppError> {
     let mut conn = ctx.db_conn().await?;
-    let hook = helper::find(&mut conn, &id)
+    let hook = helper::find(&mut conn, id)
         .await?
         .ok_or_else(|| anyhow::anyhow!("webhook not found or expired"))?;
     Ok(Response::ok().payload(WebhookDetail {
@@ -157,22 +173,22 @@ impl ReplaceHandler {
 }
 
 /// Replace the text handler without changing the address or expiry.
-#[utoipa::path(patch, path = "/{id}", params(("id" = String, Path)), responses((status = OK, body = Response<WebhookSummary>)))]
+#[utoipa::path(patch, path = "/{id}", params(("id" = i32, Path)), responses((status = OK, body = Response<WebhookSummary>)))]
 pub async fn update(
     State(ctx): State<Context>,
     _user: AuthenticatedUser,
-    Path(id): Path<String>,
+    Path(id): Path<i32>,
     Json(req): Json<ReplaceHandler>,
 ) -> Result<Response<WebhookSummary>, AppError> {
     let timeout = ctx.config.script.timeout_for_storage(req.timeout)?;
     let mut conn = ctx.db_conn().await?;
-    let hook = helper::find(&mut conn, &id)
+    let hook = helper::find(&mut conn, id)
         .await?
         .ok_or_else(|| anyhow::anyhow!("webhook not found or expired"))?;
     let content_type = req.validate(hook.info.protocol)?;
     let info = helper::replace_handler(
         &mut conn,
-        &id,
+        id,
         req.handler_kind,
         &req.handler,
         timeout,
@@ -183,14 +199,14 @@ pub async fn update(
 }
 
 /// Release a webhook, retaining request logs.
-#[utoipa::path(delete, path = "/{id}", params(("id" = String, Path)), responses((status = OK, body = Response<bool>)))]
+#[utoipa::path(delete, path = "/{id}", params(("id" = i32, Path)), responses((status = OK, body = Response<bool>)))]
 pub async fn delete(
     State(ctx): State<Context>,
     _user: AuthenticatedUser,
-    Path(id): Path<String>,
+    Path(id): Path<i32>,
 ) -> Result<Response<bool>, AppError> {
     let mut conn = ctx.db_conn().await?;
-    if !helper::delete(&mut conn, &id).await? {
+    if !helper::delete(&mut conn, id).await? {
         return Err(anyhow::anyhow!("webhook not found").into());
     }
     Ok(Response::ok().payload(true))
@@ -250,16 +266,21 @@ mod tests {
                 request("POST", "/webhook", &token, json!({"protocol":"DNS"})),
             )
             .await?;
-            let id = created["payload"]["id"].as_str().unwrap();
+            let id = created["payload"]["id"].as_i64().unwrap() as i32;
             let address = created["payload"]["address"].as_str().unwrap();
-            anyhow::ensure!(address == format!("{id}.xn--fsqu00a.example"));
+            let slug = {
+                let mut conn = ctx.db_conn().await?;
+                helper::find(&mut conn, id).await?.unwrap().info.slug
+            };
+            anyhow::ensure!(address == format!("{slug}.xn--fsqu00a.example"));
+            anyhow::ensure!(created["payload"].get("slug").is_none());
             let name = Name::from_ascii(format!("sub.{address}."))?;
             let query_name = normalize_dns_name(&name.to_utf8());
             add_matching_route(&app, &token, "/dns_route", &query_name).await?;
             let route = ctx.resolve_dns(&name, &query_name).await?.unwrap();
-            anyhow::ensure!(route.webhook_id.as_deref() == Some(id));
+            anyhow::ensure!(route.webhook_id == Some(id));
 
-            // A literal dot inside a label does not start a new webhook ID label.
+            // A literal dot inside a label does not start a new webhook slug label.
             let name = Name::from_ascii(format!(r"sub\.{address}."))?;
             let query_name = normalize_dns_name(&name.to_utf8());
             add_matching_route(&app, &token, "/dns_route", &query_name).await?;
@@ -282,7 +303,7 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     #[ignore = "requires PostgreSQL via TEST_DATABASE_URL"]
-    async fn expiry_restores_the_ordinary_route_and_preserves_webhook_logs() -> anyhow::Result<()> {
+    async fn expiry_and_slug_reuse_preserve_separate_webhook_logs() -> anyhow::Result<()> {
         with_database(async |mut ctx| {
             std::sync::Arc::make_mut(&mut ctx.config).webhook.http_url =
                 Some("https://example.org/abc/".parse()?);
@@ -293,12 +314,16 @@ mod tests {
                 request("POST", "/webhook", &token, json!({"protocol":"HTTP"})),
             )
             .await?;
-            let id = created["payload"]["id"].as_str().unwrap();
-            let base = format!("/abc/{id}");
+            let id = created["payload"]["id"].as_i64().unwrap() as i32;
+            let mut conn = ctx.db_conn().await?;
+            let slug = helper::find(&mut conn, id).await?.unwrap().info.slug;
+            let base = format!("/abc/{slug}");
+            anyhow::ensure!(created["payload"].get("slug").is_none());
             anyhow::ensure!(created["payload"]["address"] == format!("https://example.org{base}"));
             anyhow::ensure!(ctx.resolve_http(&base).await?.is_some());
-            anyhow::ensure!(ctx.resolve_http(&format!("/{id}")).await?.is_none());
-            anyhow::ensure!(ctx.resolve_http(&format!("/abc2/{id}")).await?.is_none());
+            anyhow::ensure!(ctx.resolve_http(&format!("/{slug}")).await?.is_none());
+            anyhow::ensure!(ctx.resolve_http(&format!("/abc2/{slug}")).await?.is_none());
+            anyhow::ensure!(ctx.resolve_http(&format!("/abc/{id}")).await?.is_none());
             let path = format!("{base}/page");
             add_matching_route(&app, &token, "/http_route", &path).await?;
             let update =
@@ -309,6 +334,7 @@ mod tests {
             )
             .await?;
             anyhow::ensure!(saved["payload"]["expires_at"] == created["payload"]["expires_at"]);
+            anyhow::ensure!(saved["payload"]["address"] == created["payload"]["address"]);
 
             let callback = || {
                 let req = Request::builder()
@@ -323,7 +349,6 @@ mod tests {
             let response = callback().await?;
             anyhow::ensure!(response.headers()["content-type"] == "text/html");
             anyhow::ensure!(to_bytes(response.into_body(), 100).await? == "hello");
-            let mut conn = ctx.db_conn().await?;
             diesel::update(webhook::table.find(id))
                 .set(webhook::expires_at.eq(Utc::now()))
                 .execute(&mut conn)
@@ -332,11 +357,47 @@ mod tests {
             let list = call(&app, request("GET", "/webhook", &token, Value::Null)).await?;
             anyhow::ensure!(list["payload"] == json!([]));
             anyhow::ensure!(helper::delete_expired(&mut conn).await? == 1);
-            let query = format!("/http_log?filter=webhook_id%3D%22{id}%22");
+            let query = format!("/http_log?filter=webhook_id%3D{id}");
             let logs = call(&app, request("GET", &query, &token, Value::Null)).await?;
             anyhow::ensure!(
-                logs["payload"]["total"] == 1 && logs["payload"]["data"][0]["path"] == path
+                logs["payload"]["total"] == 1
+                    && logs["payload"]["data"][0]["path"] == path
+                    && logs["payload"]["data"][0]["webhook_id"] == id
             );
+
+            let reused = call(
+                &app,
+                request("POST", "/webhook", &token, json!({"protocol":"HTTP"})),
+            )
+            .await?;
+            let new_id = reused["payload"]["id"].as_i64().unwrap() as i32;
+            anyhow::ensure!(new_id > id);
+            // Reproduce a future random allocation of the expired webhook's slug.
+            diesel::update(webhook::table.find(new_id))
+                .set(webhook::slug.eq(&slug))
+                .execute(&mut conn)
+                .await?;
+            let detail = call(
+                &app,
+                request("GET", &format!("/webhook/{new_id}"), &token, Value::Null),
+            )
+            .await?;
+            anyhow::ensure!(detail["payload"]["address"] == created["payload"]["address"]);
+            anyhow::ensure!(detail["payload"].get("slug").is_none());
+            anyhow::ensure!(callback().await?.status() == 200);
+            for expected_id in [id, new_id] {
+                let query = format!("/http_log?filter=webhook_id%3D{expected_id}");
+                let logs = call(&app, request("GET", &query, &token, Value::Null)).await?;
+                anyhow::ensure!(logs["payload"]["total"] == 1);
+                anyhow::ensure!(logs["payload"]["data"][0]["webhook_id"] == expected_id);
+            }
+            let released = call(
+                &app,
+                request("DELETE", &format!("/webhook/{new_id}"), &token, Value::Null),
+            )
+            .await?;
+            anyhow::ensure!(released["payload"] == true);
+            anyhow::ensure!(callback().await?.status() == 404);
             Ok(())
         })
         .await

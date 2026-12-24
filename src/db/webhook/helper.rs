@@ -13,11 +13,11 @@ pub async fn create(
     content_type: Option<&str>,
 ) -> anyhow::Result<WebhookInfo> {
     loop {
-        let id = hex::encode(get_random_bytes(8));
+        let slug = hex::encode(get_random_bytes(8));
         let now = Utc::now();
         let created = diesel::insert_into(webhook::table)
             .values((
-                webhook::id.eq(id),
+                webhook::slug.eq(slug),
                 webhook::protocol.eq(protocol),
                 webhook::handler_kind.eq(WebhookHandlerKind::Static),
                 webhook::handler.eq(handler),
@@ -25,7 +25,7 @@ pub async fn create(
                 webhook::create_time.eq(now),
                 webhook::expires_at.eq(now + ttl),
             ))
-            .on_conflict(webhook::id)
+            .on_conflict(webhook::slug)
             .do_nothing()
             .returning(WebhookInfo::as_returning())
             .get_result(conn)
@@ -46,7 +46,7 @@ pub async fn list(conn: &mut AsyncPgConnection) -> anyhow::Result<Vec<WebhookInf
         .await?)
 }
 
-pub async fn find(conn: &mut AsyncPgConnection, id: &str) -> anyhow::Result<Option<Webhook>> {
+pub async fn find(conn: &mut AsyncPgConnection, id: i32) -> anyhow::Result<Option<Webhook>> {
     Ok(webhook::table
         .find(id)
         .filter(webhook::expires_at.gt(Utc::now()))
@@ -56,9 +56,22 @@ pub async fn find(conn: &mut AsyncPgConnection, id: &str) -> anyhow::Result<Opti
         .optional()?)
 }
 
+pub async fn find_by_slug(
+    conn: &mut AsyncPgConnection,
+    slug: &str,
+) -> anyhow::Result<Option<Webhook>> {
+    Ok(webhook::table
+        .filter(webhook::slug.eq(slug))
+        .filter(webhook::expires_at.gt(Utc::now()))
+        .select(Webhook::as_select())
+        .first(conn)
+        .await
+        .optional()?)
+}
+
 pub async fn replace_handler(
     conn: &mut AsyncPgConnection,
-    id: &str,
+    id: i32,
     kind: WebhookHandlerKind,
     handler: &str,
     timeout: i32,
@@ -80,7 +93,7 @@ pub async fn replace_handler(
     .await?)
 }
 
-pub async fn delete(conn: &mut AsyncPgConnection, id: &str) -> anyhow::Result<bool> {
+pub async fn delete(conn: &mut AsyncPgConnection, id: i32) -> anyhow::Result<bool> {
     let active = webhook::table
         .find(id)
         .filter(webhook::expires_at.gt(Utc::now()));

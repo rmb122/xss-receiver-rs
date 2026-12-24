@@ -134,18 +134,20 @@ xss-receiver-rs <config_file>
 
 ## Temporary webhooks and files
 
-Set the public HTTP base URL and delegated DNS domain in `[webhook]`. The optional path prefix in
-`http_url` is part of the callback URL. Both `https://example.com/abc` and
-`https://example.com/abc/` produce `https://example.com/abc/<id>`. Reverse proxies must preserve the
-full path. Keep the prefix outside `admin_prefix`. Each protocol needs a nonempty public address and
-an active listener. The admin API can use a separate origin.
+Set the public HTTP base URL and delegated DNS domain in `[webhook]`. A path prefix in `http_url`,
+such as `https://example.com/abc`, is included in the returned `address`. Reverse proxies must
+preserve the full path. Keep the prefix outside `admin_prefix`. Each protocol needs a nonempty public
+address and an active listener. The admin API can use a separate origin.
 
 On the Webhook page, select a protocol and copy the allocated address. Leave the lifetime blank
 to omit `ttl` and use `default_ttl`. The server rejects zero and negative values. HTTP
 defaults to an empty 200 response and DNS to an empty NOERROR answer. A live webhook also matches
 child paths or subdomains and takes precedence over all regular routes. `priority` applies only
 among regular routes. Regular routing resumes after expiry or release. The log shortcut filters by
-`webhook_id`. The same filter, e.g. `webhook_id = "a8f3c91e2b6047d5"`, works after expiry.
+`webhook_id`. The same filter, e.g. `webhook_id = 123`, works after expiry.
+
+When using the API, use the returned `address` for callbacks and keep the `id` for editing,
+releasing, and querying the webhook's logs.
 
 Webhook handlers contain inline text. HTTP STATIC accepts an optional `content_type` and defaults to
 `text/plain; charset=utf-8`. DNS STATIC uses .djson text. SCRIPT runs inline JavaScript. Relative
@@ -205,9 +207,8 @@ error_log != null
   day. Times without an offset use the browser's local timezone. Ambiguous or nonexistent local
   times during daylight saving changes require an explicit offset, e.g.
   `"2026-11-01T01:30:00-07:00"`.
-- Filtering runs in the database before pagination; the total is the number of matching logs. Only
-  the fields above are supported. Header filtering and nested Body, Query, or extra_info lookups are
-  unsupported.
+- Pagination and totals reflect the filtered results. Only the fields above are supported.
+  Header filtering and nested Body, Query, or extra_info lookups are unsupported.
 
 Both log listing APIs accept `filter` and `timezone`. Use an IANA timezone name when any time in the
 filter lacks an explicit offset. See the
@@ -270,13 +271,9 @@ the new maximum, the runtime applies the new limit and the API continues to retu
 The script timeout covers synchronous JavaScript execution and asynchronous waits. The separate
 `script.http.timeout` limits each outbound HTTP request and cannot extend the script deadline.
 
-QuickJS-NG periodically checks the deadline while executing JavaScript, interrupting synchronous
-infinite loops, including loops after `await`; a timer cancels asynchronous waits. This is not a
-hard real-time guarantee: synchronous Rust operations such as file I/O and native engine operations
-such as parsing must return or reach another interrupt check before the timeout can be handled.
-Timeout errors are recorded when route logging is enabled.
-
-Outbound HTTP waits resume on I/O readiness.
+A timeout interrupts script execution or asynchronous waits, including infinite loops before or
+after `await`. File operations and script parsing may cause the elapsed time to exceed the configured
+limit. Timeout errors are recorded when route logging is enabled.
 
 Default exports follow `JSON.stringify` rules, including when `request.headers` is exported directly
 or nested in objects and arrays. Top-level values such as `undefined` that produce no JSON store
@@ -300,12 +297,11 @@ const shared = await import('shared/utils.js')
   automatically.
 - Extensions are unrestricted and every dependency is parsed as UTF-8 ESM JavaScript. CommonJS
   `require`, JSON modules, npm / Node modules, and URL imports are unsupported.
-- Dependencies share the entry module's context. An HTTP route gives every dependency HTTP `request`
-  / `response` globals, while a DNS route gives every dependency the DNS versions, regardless of
+- An HTTP entry gives imported modules HTTP `request` / `response` globals, while a DNS entry
+  gives them the DNS versions, regardless of
   file extension.
-- A resolved path is loaded and evaluated once per request. Each new request creates a fresh context
-  and rereads the entry and its dependencies. Only the entry module's `export default` is written to
-  the request log.
+- Each module runs once per request. Changes to stored scripts take effect on the next request.
+  Only the entry module's `export default` is written to the request log.
 
 ### `request` (HTTP)
 

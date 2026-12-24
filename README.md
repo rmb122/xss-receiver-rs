@@ -127,8 +127,8 @@ xss-receiver-rs <config_file>
 ## 临时 Webhook 和文件
 
 在 `[webhook]` 中填写对外的 HTTP 地址和指向本服务的 DNS 域名. `http_url` 可带路径前缀, 例如
-`https://example.com/abc` 和 `https://example.com/abc/` 都会生成
-`https://example.com/abc/<id>`. 反向代理须保留完整路径. 前缀不能与 `admin_prefix` 相同或位于其下.
+`https://example.com/abc`. 申请后返回的 `address` 会包含此前缀, 反向代理须保留完整路径.
+前缀不能与 `admin_prefix` 相同或位于其下.
 协议未监听或对应配置留空时, 该协议无法申请 Webhook. 管理后台地址可以与公网地址不同.
 
 在后台的 Webhook 页选择协议, 申请后即可复制地址. 有效期留空时, 表单会省略 `ttl`,
@@ -136,7 +136,9 @@ xss-receiver-rs <config_file>
 HTTP 默认返回 200 空响应, DNS 默认返回 NOERROR 空应答.
 有效的 Webhook 同时匹配子路径或子域名, 优先于所有普通路由. `priority`
 只在普通路由之间生效. 过期或手动释放后, 相同请求继续匹配普通路由. 点击"查看日志"会自动按
-`webhook_id` 过滤. 过期后仍可在日志页用 `webhook_id = "a8f3c91e2b6047d5"` 查询历史记录.
+`webhook_id` 过滤. 过期后仍可在日志页用 `webhook_id = 123` 查询历史记录.
+
+通过 API 使用时, 复制返回的 `address` 作为回调地址, 并保留 `id` 供后续编辑, 释放和日志查询使用.
 
 Webhook 的 `handler` 直接保存文本, 无需创建普通路由和处理文件. HTTP STATIC 支持可选的
 `content_type`, 默认 `text/plain; charset=utf-8`. DNS STATIC 使用 .djson 格式的文本.
@@ -186,7 +188,7 @@ error_log != null
 - 时间支持 RFC3339, `YYYY-MM-DD`, `YYYY-MM-DD HH:mm:ss`, 日期和时间之间也可用
   `T`, 秒后允许小数. 仅日期表示零点, 相等比较匹配该时刻而非一整天. 未写偏移时按浏览器当地时区解释;
   夏令时导致当地时间不存在或对应两个时刻时, 需要显式偏移, 例如 `"2026-11-01T01:30:00-07:00"`.
-- 过滤在数据库分页前执行, 总数为匹配条数. 支持的字段见上表, 不支持 Header 过滤, 也不支持 Body,
+- 分页和总数均基于过滤结果. 支持的字段见上表, 不支持 Header 过滤, 也不支持 Body,
   Query 或 extra_info 按键过滤.
 
 两个日志列表 API 接受 `filter` 和 `timezone` 参数. `timezone`
@@ -244,12 +246,8 @@ Webhook 和普通 HTTP/DNS 路由共用 `[script]` 的超时设置, 要求 `0 < 
 每次执行的 `timeout` 同时限制同步 JavaScript 计算和异步等待. `script.http.timeout` 只限制单次
 出站 HTTP 请求, 无法延长脚本的执行时间.
 
-QuickJS-NG 在执行 JavaScript 时定期检查截止时间, 因此同步死循环和 `await` 后的死循环也会被中断;
-异步等待由计时器取消. 这不是严格的实时保证: 正在执行的同步 Rust 操作
-(例如文件 I/O) 和解析等引擎原生操作需要先返回或到达下一次中断检查, 才能处理超时.
-启用路由日志时会记录超时错误.
-
-等待出站 HTTP 时, 执行器由 I/O 就绪事件唤醒.
+脚本超时后会中断执行或异步等待, 包括同步死循环和 `await` 后的死循环.
+文件读写和脚本解析等操作可能使实际耗时超过设置值. 启用路由日志时会记录超时错误.
 
 默认导出按 `JSON.stringify` 规则序列化，支持直接导出 `request.headers`
 或将其嵌套在对象、数组中。不可序列化的顶层值（如 `undefined`）写入 `null`；
@@ -270,12 +268,12 @@ const shared = await import('shared/utils.js')
 - `./` 和 `../` 相对当前模块解析；不以 `./` / `../` 开头的路径相对
   user storage 根目录解析。路径规范化后不得越过 storage 根目录。
 - 路径必须包含准确文件名，不自动补 `.js`，也不自动解析 `index.js`。
-- 加载器不限制扩展名，所有依赖都按 UTF-8 ESM JavaScript 解析；不支持 CommonJS
-  `require`、JSON 模块、npm / Node 模块或 URL 导入。
-- 所有依赖共享入口模块的 Context。HTTP 路由加载的依赖获得 HTTP 版 `request` /
-  `response`，DNS 路由加载的依赖获得 DNS 版对象，即使文件扩展名不同也不会切换 Context。
-- 同一路径在单次请求中只加载和执行一次；每个新请求都会创建新 Context
-  并重新读取入口及依赖文件。只有入口模块的 `export default` 会写入日志。
+- 导入文件需使用 UTF-8 编码的 ESM JavaScript, 扩展名不限. 不支持 CommonJS
+  `require`, JSON 模块, npm / Node 模块或 URL 导入.
+- HTTP 入口导入的模块使用 HTTP 版 `request` / `response`, DNS 入口导入的模块使用 DNS 版对象,
+  文件扩展名不改变这些对象.
+- 每个模块在单次请求中只执行一次. 修改存储中的脚本文件后, 下一次请求使用更新后的内容.
+  只有入口模块的 `export default` 会写入日志.
 
 ### `request`（HTTP）
 

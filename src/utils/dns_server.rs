@@ -108,7 +108,7 @@ async fn process_packet(
                 query_class,
                 extra_info: diesel_bytea::Json(extra_info),
                 error_log,
-                webhook_id: route.webhook_id.clone(),
+                webhook_id: route.webhook_id,
             },
         )
         .await?;

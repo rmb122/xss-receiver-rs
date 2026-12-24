@@ -129,7 +129,7 @@ pub struct DnsRoute {
     pub(crate) handler: Box<dyn DnsRouteHandler>,
     pub(crate) priority: i32,
     pub(crate) write_log: bool,
-    pub(crate) webhook_id: Option<String>,
+    pub(crate) webhook_id: Option<i32>,
 }
 
 impl DnsRoute {

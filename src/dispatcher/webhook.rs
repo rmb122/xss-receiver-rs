@@ -24,44 +24,44 @@ use super::{
     script_engine::ScriptSource,
 };
 
-fn webhook_id(id: &str) -> Option<&str> {
-    (id.len() == 16 && id.bytes().all(|c| c.is_ascii_hexdigit())).then_some(id)
+fn webhook_slug(slug: &str) -> Option<&str> {
+    (slug.len() == 16 && slug.bytes().all(|c| c.is_ascii_hexdigit())).then_some(slug)
 }
 
-fn http_id<'a>(path: &'a str, config: &WebhookConfig) -> Option<&'a str> {
+fn http_slug<'a>(path: &'a str, config: &WebhookConfig) -> Option<&'a str> {
     let prefix = config.http_url.as_ref()?.path().trim_end_matches('/');
     let rest = path.strip_prefix(prefix)?.strip_prefix('/')?;
-    webhook_id(rest.split('/').next()?)
+    webhook_slug(rest.split('/').next()?)
 }
 
-fn dns_id(name: &Name, config: &WebhookConfig) -> Option<String> {
+fn dns_slug(name: &Name, config: &WebhookConfig) -> Option<String> {
     let domain = config.dns_domain.as_ref()?;
     if !domain.zone_of(name) {
         return None;
     }
     // A literal dot in a DNS label is not a label separator.
     let label = name.iter().rev().nth(domain.iter().len())?;
-    webhook_id(std::str::from_utf8(label).ok()?).map(str::to_ascii_lowercase)
+    webhook_slug(std::str::from_utf8(label).ok()?).map(str::to_ascii_lowercase)
 }
 
 impl Context {
     async fn webhook(
         &self,
         protocol: Protocol,
-        id: Option<&str>,
+        slug: Option<&str>,
     ) -> anyhow::Result<Option<Webhook>> {
-        let Some(id) = id else {
+        let Some(slug) = slug else {
             return Ok(None);
         };
         let mut conn = self.db_conn().await?;
-        Ok(helper::find(&mut conn, id)
+        Ok(helper::find_by_slug(&mut conn, slug)
             .await?
             .filter(|hook| hook.info.protocol == protocol))
     }
 
     pub(crate) async fn resolve_http(&self, path: &str) -> anyhow::Result<Option<Arc<HttpRoute>>> {
-        let id = http_id(path, &self.config.webhook);
-        let Some(hook) = self.webhook(Protocol::Http, id).await? else {
+        let slug = http_slug(path, &self.config.webhook);
+        let Some(hook) = self.webhook(Protocol::Http, slug).await? else {
             return Ok(self
                 .http_dispatcher
                 .read()
@@ -100,8 +100,8 @@ impl Context {
         name: &Name,
         query_name: &str,
     ) -> anyhow::Result<Option<Arc<DnsRoute>>> {
-        let id = dns_id(name, &self.config.webhook);
-        let Some(hook) = self.webhook(Protocol::Dns, id.as_deref()).await? else {
+        let slug = dns_slug(name, &self.config.webhook);
+        let Some(hook) = self.webhook(Protocol::Dns, slug.as_deref()).await? else {
             return Ok(self
                 .dns_dispatcher
                 .read()

@@ -53,7 +53,7 @@ pub async fn get_http_log_from_request(
     request: &ParsedRequest,
     locator: &Locator,
     storage: &Storage,
-    webhook_id: Option<String>,
+    webhook_id: Option<i32>,
 ) -> anyhow::Result<NewHttpLog> {
     let (parsed_body_type, parsed_body, file) = match &request.parsed_body {
         ParsedRequestBody::None => (BodyKind::NONE, String::new(), PersistedUploadFile::new()),
@@ -169,13 +169,8 @@ pub async fn process_http_route(
     let mut new_http_log = None;
     if http_route.write_log {
         new_http_log = Some(
-            get_http_log_from_request(
-                &request,
-                &ctx.locator,
-                &ctx.storage,
-                http_route.webhook_id.clone(),
-            )
-            .await?,
+            get_http_log_from_request(&request, &ctx.locator, &ctx.storage, http_route.webhook_id)
+                .await?,
         );
     }
 

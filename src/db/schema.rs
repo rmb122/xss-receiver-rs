@@ -29,8 +29,7 @@ diesel::table! {
         extra_info -> Binary,
         error_log -> Nullable<Text>,
         create_time -> Timestamptz,
-        #[max_length = 16]
-        webhook_id -> Nullable<Varchar>,
+        webhook_id -> Nullable<Int4>,
     }
 }
 
@@ -72,8 +71,7 @@ diesel::table! {
         extra_info -> Binary,
         error_log -> Nullable<Text>,
         create_time -> Timestamptz,
-        #[max_length = 16]
-        webhook_id -> Nullable<Varchar>,
+        webhook_id -> Nullable<Int4>,
     }
 }
 
@@ -115,8 +113,9 @@ diesel::table! {
 
 diesel::table! {
     webhook (id) {
+        id -> Int4,
         #[max_length = 16]
-        id -> Varchar,
+        slug -> Varchar,
         protocol -> Int2,
         handler_kind -> Int2,
         handler -> Text,

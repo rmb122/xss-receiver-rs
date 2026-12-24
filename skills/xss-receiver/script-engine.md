@@ -1,12 +1,11 @@
 # Script engine API reference
 
 For a webhook, pass JavaScript source directly in the `handler` field with `handler_kind` set to
-`SCRIPT`. Persistent routes use a file path (`.hjs` for HTTP, `.djs` for DNS). Scripts run in a
-fresh QuickJS-NG context through rquickjs for each request. `request` / `response` differ by
-scenario; `storage` / `cache` and the global helper functions are shared by both HTTP and DNS
-scripts.
+`SCRIPT`. Persistent routes use a file path (`.hjs` for HTTP, `.djs` for DNS). Each request runs the
+script independently. `request` / `response` differ by scenario; `storage` / `cache` and the global
+helper functions are shared by both HTTP and DNS scripts.
 
-## Execution model
+## Running scripts
 
 - Webhook entry imports resolve from the user storage root. The same globals apply as for
   file-backed handlers.
@@ -16,15 +15,14 @@ scripts.
   (30000 ms). Both settings are configurable. A handler's `timeout` covers synchronous JavaScript
   execution and asynchronous waits, including outbound HTTP requests. A request's own `timeout`
   cannot extend the script deadline.
-- The engine periodically checks the deadline and interrupts infinite loops, including loops after
-  `await`. A timer cancels asynchronous waits. Synchronous Rust operations such as file I/O and
-  native engine operations such as parsing must return or reach another interrupt check before the
-  engine can handle a timeout. With logging enabled, `error_log` records
+- A timeout interrupts script execution or asynchronous waits, including infinite loops before or
+  after `await`. File operations and script parsing may exceed the configured limit.
+  With logging enabled, `error_log` records
   `js running failed: script running timeout`.
 - The module's `export default` value is serialized to JSON and written to that request log's
   `extra_info` field. If it is omitted, `extra_info` is `null`.
 - A thrown exception is recorded in the log's `error_log` field.
-- The engine is a standalone JS runtime: there is no Node.js or `require`. Static `import` and
+- Node.js APIs and `require` are unavailable. Static `import` and
   dynamic `import()` can load ESM files from user storage. There is no browser-global `fetch`; use
   the server-side `http` object below. Other filesystem access is available only through `storage`.
 
@@ -40,9 +38,9 @@ const shared = await import('shared/utils.js')
 - Specify the exact filename. There is no automatic `.js` suffix or `index.js` lookup.
 - Every imported file is parsed as UTF-8 ESM JavaScript, regardless of extension. JSON, npm / Node,
   and URL modules are unsupported.
-- All modules use the entry route's context. An HTTP entry gives imported `.js`, `.hjs`, or `.djs`
+- An HTTP entry gives imported `.js`, `.hjs`, or `.djs`
   files HTTP globals; a DNS entry gives them DNS globals. Extensions only control the admin editor's
-  per-file hints, so prefer `.js` for context-neutral shared modules.
+  per-file hints, so prefer `.js` for shared modules.
 - A module runs once per request and is reread in the next request. Only the entry module's
   `export default` is stored in the request log.
 
@@ -73,7 +71,7 @@ storage.exists(path: string): boolean
 
 ## Shared: `cache`
 
-Process-wide shared key/value cache (HTTP and DNS scripts share the same cache). Value types:
+Use `cache` to share values across HTTP and DNS requests. Supported value types:
 `string | boolean | number | Uint8Array`.
 
 ```ts
@@ -96,7 +94,7 @@ Constraints:
 ## Shared: `http`
 
 Server-side outbound HTTP client, available to both HTTP and DNS scripts. All methods return a
-Promise and buffer the complete response body before resolving.
+Promise with the status, headers, and complete response body.
 
 ```ts
 interface HttpRequestOptions {
@@ -129,7 +127,7 @@ http.head(url: string, options?: HttpMethodOptions): Promise<HttpClientResponse>
 ```
 
 - Bodies are raw strings or bytes; JSON is not encoded automatically.
-- `body`, `text()`, and `json()` are repeatable because the response is buffered. `json()` throws a
+- You can access `body`, `text()`, and `json()` multiple times. `json()` throws a
   `SyntaxError` when the body is not valid JSON.
 - HTTP error statuses such as 404 and 500 resolve normally. Validation, DNS, connection, TLS,
   timeout, redirect, and response-size failures reject the Promise.

@@ -17,7 +17,7 @@ export interface HttpLog {
   parsed_body: string
   file: PersistedUploadFile
   extra_info: any
-  webhook_id: string | null
+  webhook_id: number | null
   error_log: string | null
   create_time: string
 }

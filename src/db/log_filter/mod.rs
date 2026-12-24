@@ -64,8 +64,8 @@ macro_rules! text {
     }};
 }
 
-macro_rules! nullable_text {
-    ($column:expr, $condition:expr) => {{
+macro_rules! nullable {
+    ($column:expr, $condition:expr, $comparison:expr) => {{
         let condition = $condition;
         if matches!(condition.value, Value::Null) {
             match condition.operator {
@@ -76,7 +76,7 @@ macro_rules! nullable_text {
                 _ => Err(condition.error("null supports only = and !=")),
             }
         } else {
-            text!($column, condition)
+            $comparison
         }
     }};
 }
@@ -128,8 +128,16 @@ impl LogFilter {
                             _ => Err(condition.error("raw_body supports only =, != and contains")),
                         }
                     }
-                    "error_log" => nullable_text!(http_log::error_log, condition),
-                    "webhook_id" => nullable_text!(http_log::webhook_id, condition),
+                    "error_log" => nullable!(
+                        http_log::error_log,
+                        condition,
+                        text!(http_log::error_log, condition)
+                    ),
+                    "webhook_id" => nullable!(
+                        http_log::webhook_id,
+                        condition,
+                        compare!(http_log::webhook_id, condition, condition.integer()?)
+                    ),
                     "create_time" => {
                         let value = parse_time(condition.string()?, self.timezone)
                             .map_err(|error| condition.error(error))?;
@@ -173,8 +181,16 @@ impl LogFilter {
                     "query_name" => text!(dns_log::query_name, condition),
                     "query_type" => text!(dns_log::query_type, condition),
                     "query_class" => text!(dns_log::query_class, condition),
-                    "error_log" => nullable_text!(dns_log::error_log, condition),
-                    "webhook_id" => nullable_text!(dns_log::webhook_id, condition),
+                    "error_log" => nullable!(
+                        dns_log::error_log,
+                        condition,
+                        text!(dns_log::error_log, condition)
+                    ),
+                    "webhook_id" => nullable!(
+                        dns_log::webhook_id,
+                        condition,
+                        compare!(dns_log::webhook_id, condition, condition.integer()?)
+                    ),
                     "create_time" => {
                         let value = parse_time(condition.string()?, self.timezone)
                             .map_err(|error| condition.error(error))?;
@@ -302,6 +318,8 @@ mod tests {
         for (input, expected) in [
             (r#"query_name = "example.com""#, "unknown HTTP log field"),
             (r#"client_port = "80""#, "requires an integer"),
+            (r#"webhook_id = "7""#, "requires an integer"),
+            (r#"contains(webhook_id, "7")"#, "requires an integer"),
             (r#"contains(id, "1")"#, "requires an integer"),
             (r#"path < "abc""#, "text fields support only"),
             (
@@ -309,6 +327,7 @@ mod tests {
                 "must be NONE, FAILED, FORM or JSON",
             ),
             ("error_log < null", "null supports only"),
+            ("webhook_id < null", "null supports only"),
             ("client_ip = null", "requires a quoted string"),
             (r#"raw_body > "abc""#, "raw_body supports only"),
             ("raw_body = null", "requires a quoted string"),
@@ -455,7 +474,11 @@ mod tests {
                     raw_body: raw_bodies[index].clone(),
                     file: Default::default(),
                     extra_info: diesel_bytea::Json::new(serde_json::Value::Null),
-                    webhook_id: None,
+                    webhook_id: match index {
+                        0 => Some(7),
+                        2 => Some(8),
+                        _ => None,
+                    },
                     error_log: error.map(str::to_owned),
                 },
             )
@@ -483,6 +506,13 @@ mod tests {
         }
 
         for (expression, expected) in [
+            ("webhook_id = 7", vec![http_ids[0]]),
+            ("webhook_id >= 8", vec![http_ids[2]]),
+            (
+                "webhook_id = null",
+                vec![http_ids[4], http_ids[3], http_ids[1]],
+            ),
+            ("webhook_id != null", vec![http_ids[2], http_ids[0]]),
             (
                 r#"method = "GET" || method = "POST" && error_log != null"#,
                 vec![http_ids[4], http_ids[3], http_ids[2], http_ids[0]],
@@ -550,7 +580,7 @@ mod tests {
                     query_type: kind.into(),
                     query_class: "IN".into(),
                     extra_info: diesel_bytea::Json::new(serde_json::Value::Null),
-                    webhook_id: None,
+                    webhook_id: (index != 1).then_some(7),
                     error_log: None,
                 },
             )
@@ -564,6 +594,18 @@ mod tests {
                 .execute(&mut conn)
                 .await?;
             dns_ids.push(id);
+        }
+        for (expression, expected) in [
+            ("webhook_id = 7", vec![dns_ids[2], dns_ids[0]]),
+            ("webhook_id = null", vec![dns_ids[1]]),
+        ] {
+            let filter = LogFilter::parse(Some(expression), None)?;
+            let (logs, total) = get_dns_logs_paginated(&mut conn, 1, 20, &filter).await?;
+            assert_eq!(total, expected.len() as i64);
+            assert_eq!(
+                logs.into_iter().map(|log| log.id).collect::<Vec<_>>(),
+                expected
+            );
         }
         let filter = LogFilter::parse(
             Some(r#"query_type = "A" && contains(query_name, "example.com")"#),

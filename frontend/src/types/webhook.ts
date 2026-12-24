@@ -2,7 +2,7 @@ export type Protocol = 'HTTP' | 'DNS'
 export type WebhookHandlerKind = 'STATIC' | 'SCRIPT'
 
 export interface Webhook {
-  id: string
+  id: number
   protocol: Protocol
   address: string | null
   handler_kind: WebhookHandlerKind

@@ -14,7 +14,7 @@ const commonFields: FilterField[] = [
   { name: 'client_port', type: 'integer', description: '客户端端口' },
   { name: 'location', type: 'text', description: '客户端位置' },
   { name: 'create_time', type: 'time', description: '创建时间, 未写偏移时使用浏览器时区' },
-  { name: 'webhook_id', type: 'text', description: 'Webhook ID', nullable: true },
+  { name: 'webhook_id', type: 'integer', description: 'Webhook ID', nullable: true },
   { name: 'error_log', type: 'text', description: '错误信息', nullable: true },
 ]
 
@@ -106,6 +106,7 @@ type CompletionState =
 function completionContext(tokens: FilterToken[], kind: LogFilterKind) {
   let state: CompletionState = 'condition'
   let field: FilterField | undefined
+  let operator: string | undefined
   let contains = false
   let depth = 0
   for (const token of tokens) {
@@ -125,6 +126,7 @@ function completionContext(tokens: FilterToken[], kind: LogFilterKind) {
         break
       case 'operator':
         if (!field || !operators(field).includes(token.text)) return
+        operator = token.text
         state = 'value'
         break
       case 'value':
@@ -140,6 +142,7 @@ function completionContext(tokens: FilterToken[], kind: LogFilterKind) {
       case 'afterCondition':
         if (token.text === '&&' || token.text === '||') {
           field = undefined
+          operator = undefined
           contains = false
           state = 'condition'
         } else if (token.text === ')' && depth > 0) {
@@ -168,7 +171,7 @@ function completionContext(tokens: FilterToken[], kind: LogFilterKind) {
         break
     }
   }
-  return { state, field, contains, depth }
+  return { state, field, operator, depth }
 }
 
 export interface FilterSuggestion {
@@ -219,7 +222,7 @@ export function completeLogFilter(input: string, offset: number, kind: LogFilter
   const trailingSpace = /\s/.test(input[end] ?? '') ? '' : ' '
   const suggestions: FilterSuggestion[] = []
   if (!context) return { start, end, suggestions }
-  const { state, field, contains, depth } = context
+  const { state, field, operator, depth } = context
 
   if (target?.kind === 'string' && offset > target.start) {
     if (state === 'value' && field?.values) {
@@ -302,8 +305,8 @@ export function completeLogFilter(input: string, offset: number, kind: LogFilter
         snippet: true,
       })
     }
-    if (field.nullable && !contains) {
-      suggestions.push({ label: 'null', text: 'null', kind: 'value', detail: '没有错误信息' })
+    if (field.nullable && (operator === '=' || operator === '!=')) {
+      suggestions.push({ label: 'null', text: 'null', kind: 'value', detail: '字段为空' })
     }
   } else if (state === 'afterCondition') {
     const space = start > 0 && !/\s/.test(input[start - 1]!) ? ' ' : ''

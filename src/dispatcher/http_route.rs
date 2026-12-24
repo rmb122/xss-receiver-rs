@@ -36,7 +36,7 @@ pub struct HttpRoute {
     pub(crate) handler: Box<dyn HttpRouteHandler>,
     pub(crate) priority: i32,
     pub(crate) write_log: bool,
-    pub(crate) webhook_id: Option<String>,
+    pub(crate) webhook_id: Option<i32>,
 }
 
 impl HttpRoute {

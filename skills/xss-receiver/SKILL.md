@@ -72,13 +72,14 @@ login.
 1. Call `POST /webhook` directly with `{"protocol":"HTTP"}` or `{"protocol":"DNS"}`. Omit `ttl` for
    the server default. For a custom lifetime, send a positive integer in seconds. If the server
    rejects the protocol or lifetime, report its `msg`. Use the returned `address` verbatim,
-   including any HTTP path prefix. Keep the `id` and `expires_at`.
+   including any HTTP path prefix. Keep the numeric `id` for management and log queries, and
+   `expires_at` for the address's lifetime.
 2. If needed, `PATCH /webhook/{id}` with `handler_kind` and inline `handler` text. HTTP STATIC
    accepts `content_type`. DNS STATIC takes JSON encoded as a string. SCRIPT takes the JavaScript
    source directly and accepts an optional `timeout` in milliseconds. For temporary files use
    `/file/part` and `/file/merge/temp`, then reference the file with `response.sendTempFile(id)` in
    an HTTP script. Files expire independently.
-3. Use `GET /http_log` or `GET /dns_log` with the URL-encoded filter `webhook_id = "<id>"`. Logs
+3. Use `GET /http_log` or `GET /dns_log` with the URL-encoded integer filter `webhook_id = 123`. Logs
    remain queryable after expiry.
 4. Release the address with `DELETE /webhook/{id}` once no further callbacks are needed. Otherwise
    the server retires it at expiry.

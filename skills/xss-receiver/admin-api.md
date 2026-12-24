@@ -71,7 +71,7 @@ Example response to a successful HTTP allocation:
   "code": 200,
   "msg": null,
   "payload": {
-    "id": "a8f3c91e2b6047d5",
+    "id": 123,
     "protocol": "HTTP",
     "address": "https://example.com/abc/a8f3c91e2b6047d5",
     "handler_kind": "STATIC",
@@ -82,6 +82,8 @@ Example response to a successful HTTP allocation:
   }
 }
 ```
+
+Use the returned `id` for GET, PATCH, and DELETE requests and for `webhook_id` log filters.
 
 If a protocol is disabled after allocation, its unexpired entries keep their IDs and return
 `address: null`. Their logs and release action remain available.
@@ -241,21 +243,21 @@ rows, and `data` contains the requested page in descending ID order. `page` defa
 | HTTP only | `method`, `path`, `raw_query`, `raw_body`, `parsed_body_type`                          |
 | DNS only  | `query_name`, `query_type`, `query_class`                                              |
 
-- `id` and `client_port` take 32-bit integers, without quotes. Integers and timestamps support `=`,
-  `!=`, `<`, `<=`, `>`, `>=`.
+- `id`, `webhook_id`, and `client_port` take 32-bit integers, without quotes. Integers and timestamps
+  support `=`, `!=`, `<`, `<=`, `>`, `>=`.
 - Text fields take single- or double-quoted strings and support case-sensitive `=`, `!=`, and
   `contains(field, "text")`. Strings support JSON escapes (including `\uXXXX`) and `\'`; for
   example, `'\u4e2d\u6587'` is equivalent to `"中文"`. The substring is literal, including `%`, `_`,
   and escaped backslashes.
 - `parsed_body_type` supports only `=` and `!=` with `"NONE"`, `"FAILED"`, `"FORM"`, or `"JSON"`.
-- `raw_body` supports `=`, `!=`, and `contains` with single- or double-quoted strings. The decoded
-  string is encoded as UTF-8 and bound as `bytea`: equality compares the entire stored body, and
-  `contains` searches for a literal byte substring. For example, `raw_body = "asd"`,
+- `raw_body` supports `=`, `!=`, and `contains` with single- or double-quoted strings. Filters compare
+  UTF-8 bytes: equality compares the entire body, and `contains` searches for a literal byte substring.
+  For example, `raw_body = "asd"`,
   `raw_body != ""`, or `contains(raw_body, "\u0000")`. Invalid UTF-8 bytes in the body are allowed;
   the body is not decoded or parsed. Query encoding does not depend on Content-Type. Ordinary text
   fields reject NUL characters.
-- Use `webhook_id = "a8f3c91e2b6047d5"` for a single webhook, `webhook_id != null` for all webhooks
-  or `webhook_id = null` for regular routes.
+- Use the integer filter `webhook_id = 123` for a single webhook, `webhook_id != null` for all
+  webhooks or `webhook_id = null` for regular routes. Do not quote the numeric ID.
 - `error_log = null` and `error_log != null` check for absent/present errors. Other text
   comparisons, including their negations, do not match null values.
 - Combine conditions with `&&`, `||`, `!`, and parentheses. Logical precedence is `!`, then `&&`,
@@ -319,5 +321,5 @@ id=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])' <<<"$hook")
 trap 'admin_request -X DELETE "$BASE/webhook/$id" >/dev/null' EXIT
 address=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["address"])' <<<"$hook")
 curl -fsS "$address" >/dev/null
-admin_request -G "$BASE/http_log" --data-urlencode "filter=webhook_id = \"$id\""
+admin_request -G "$BASE/http_log" --data-urlencode "filter=webhook_id = $id"
 ```

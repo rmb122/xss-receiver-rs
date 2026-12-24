@@ -241,7 +241,7 @@ async function submitCreate() {
   }
 }
 
-async function openEditor(id: string) {
+async function openEditor(id: number) {
   const requestId = ++latestDialogRequest
   const hook = await getWebhook(id)
   if (requestId !== latestDialogRequest || !hooks.value.some((item) => item.id === id)) return
