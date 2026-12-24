@@ -56,13 +56,20 @@ curl -s -b cookies.txt "$BASE/user/current"
 Use a webhook for every HTTP or DNS callback unless the user explicitly requests a persistent route.
 All management paths below are relative to `api_base` and require authentication.
 
-| Method | Path            | Request and result                                                           |
-| ------ | --------------- | ---------------------------------------------------------------------------- |
-| POST   | `/webhook`      | `{"protocol":"HTTP","ttl":3600}` or `{"protocol":"DNS"}`. Returns a summary. |
-| GET    | `/webhook`      | Lists unexpired summaries newest first.                                      |
-| GET    | `/webhook/{id}` | Returns a summary with inline `handler` text.                                |
-| PATCH  | `/webhook/{id}` | Replaces the handler, returning the updated summary.                         |
-| DELETE | `/webhook/{id}` | Releases the address. Returns `true`. Logs remain available.                 |
+| Method | Path            | Request and result                                                    |
+| ------ | --------------- | --------------------------------------------------------------------- |
+| POST   | `/webhook`      | `{ protocol, ttl? }`. `protocol`: `HTTP` or `DNS`. Returns a summary. |
+| GET    | `/webhook`      | Lists unexpired summaries newest first.                               |
+| GET    | `/webhook/{id}` | Returns a summary with inline `handler` text.                         |
+| PATCH  | `/webhook/{id}` | Replaces the handler, returning the updated summary.                  |
+| DELETE | `/webhook/{id}` | Releases the address. Returns `true`. Logs remain available.          |
+
+`ttl` is optional for both protocols and sets the webhook lifetime in seconds. Omit it to use
+`webhook.default_ttl` (86400 seconds / 24 hours by default, configurable by the server).
+For a one-hour lifetime, send `{"protocol":"HTTP","ttl":3600}` or
+`{"protocol":"DNS","ttl":3600}`. A custom `ttl` must be an integer from 1 through
+`webhook.max_ttl`; zero and negative values are rejected. Use the returned `expires_at` for the
+actual deadline. Reads do not extend lifetimes.
 
 Example response to a successful HTTP allocation:
 
@@ -114,11 +121,6 @@ Webhooks and persistent routes accept an optional integer `timeout` in milliseco
 default. Sending that value back in a request is invalid. Include a custom timeout on every
 replacement to keep it. Lowering the limit also caps execution of previously saved scripts.
 
-Webhook and temporary file requests accept an optional integer `ttl` in seconds, from 1 through the
-server's configured `max_ttl`. Omit `ttl` to use `default_ttl`. The admin panel omits blank fields
-and sends integers as entered. The server rejects zero and negative values for both `ttl` and
-`timeout`. Use the returned `expires_at` for the actual deadline. Reads do not extend lifetimes.
-
 ## File endpoints (`/file`)
 
 | Method | Path               | body / params             | Notes                                                            |
@@ -134,6 +136,9 @@ and sends integers as entered. The server rejects zero and negative values for b
 | POST   | `/file/part`       | multipart: `file`         | Chunked upload -> `{ chunk_id }`                                 |
 | POST   | `/file/merge`      | `{ chunk_ids, path }`     | Merge chunks into a file                                         |
 | POST   | `/file/merge/temp` | `{ chunk_ids, ttl? }`     | Merge into a temporary file, returning `{ file_id, expires_at }` |
+
+Temporary files use the same optional `ttl`, default, and limits as webhooks. Use the returned
+`expires_at` for the file's deadline; reading it does not extend its lifetime.
 
 Pass chunk IDs in upload order, including a single ID for a small file. A successful merge consumes
 the chunks. Unmerged chunks are cleaned up after `default_ttl`. Temporary files are separate from

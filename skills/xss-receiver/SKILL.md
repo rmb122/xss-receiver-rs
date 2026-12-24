@@ -69,11 +69,13 @@ login.
 
 ## Webhook workflow
 
-1. Call `POST /webhook` directly with `{"protocol":"HTTP"}` or `{"protocol":"DNS"}`. Omit `ttl` for
-   the server default. For a custom lifetime, send a positive integer in seconds. If the server
-   rejects the protocol or lifetime, report its `msg`. Use the returned `address` verbatim,
-   including any HTTP path prefix. Keep the numeric `id` for management and log queries, and
-   `expires_at` for the address's lifetime.
+1. Call `POST /webhook` directly with `{"protocol":"HTTP"}` or `{"protocol":"DNS"}`. Both protocols
+   accept an optional `ttl` in seconds. Omit it to use `webhook.default_ttl` (86400 seconds / 24 hours
+   unless configured otherwise). For a custom lifetime, send an integer from 1 through
+   `webhook.max_ttl`, for example `{"protocol":"DNS","ttl":3600}` for one hour. If the server rejects
+   the protocol or lifetime, report its `msg`. Use the returned `address` verbatim, including any
+   HTTP path prefix. Keep the numeric `id` for management and log queries, and `expires_at` for the
+   address's lifetime.
 2. If needed, `PATCH /webhook/{id}` with `handler_kind` and inline `handler` text. HTTP STATIC
    accepts `content_type`. DNS STATIC takes JSON encoded as a string. SCRIPT takes the JavaScript
    source directly and accepts an optional `timeout` in milliseconds. For temporary files use
