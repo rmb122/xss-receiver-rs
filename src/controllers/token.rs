@@ -114,6 +114,7 @@ mod tests {
         extract::ConnectInfo,
         http::{Request, header},
     };
+    use axum_extra::extract::cookie::Cookie;
     use chrono::Duration;
     use diesel::prelude::*;
     use diesel_async::RunQueryDsl;
@@ -285,7 +286,10 @@ mod tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     #[ignore = "requires PostgreSQL via TEST_DATABASE_URL"]
     async fn token_permissions_and_existing_login_authentication() -> anyhow::Result<()> {
-        with_database(async |ctx| {
+        with_database(async |mut ctx| {
+            let config = std::sync::Arc::make_mut(&mut ctx.config);
+            config.http_server.public_url = Some("https://example.org/abc/".parse()?);
+            config.dns_server.listen = "127.0.0.1:0".into();
             let (alice, bob) = {
                 let mut conn = ctx.db_conn().await?;
                 (
@@ -303,6 +307,23 @@ mod tests {
             let admin = admin["token"].as_str().unwrap();
             let alice_secret = alice_token["token"].as_str().unwrap();
             let bob_secret = bob_token["token"].as_str().unwrap();
+
+            let meta = call(
+                &app,
+                request("GET", "/system/meta", alice_secret, Value::Null),
+            )
+            .await?;
+            anyhow::ensure!(
+                meta["payload"]
+                    == json!({
+                        "public_url": "https://example.org/abc",
+                        "dns_enabled": true,
+                        "public_domain": null
+                    })
+            );
+            let mut anonymous = request("GET", "/system/meta", "", Value::Null);
+            anonymous.headers_mut().remove(header::AUTHORIZATION);
+            anyhow::ensure!(call(&app, anonymous).await?["code"] == 400);
 
             let own = call(
                 &app,
@@ -396,12 +417,9 @@ mod tests {
                 json!({"username": "alice", "password": "password"}),
             );
             let response = app.clone().oneshot(login).await?;
-            let cookie = response.headers()[header::SET_COOKIE]
-                .to_str()?
-                .split(';')
-                .next()
-                .unwrap()
-                .to_owned();
+            let set_cookie = Cookie::parse(response.headers()[header::SET_COOKIE].to_str()?)?;
+            anyhow::ensure!(set_cookie.path() == Some("/") && set_cookie.http_only() == Some(true));
+            let cookie = set_cookie.stripped().to_string();
             let mut current = request("GET", "/system/user/current", "", Value::Null);
             current.headers_mut().remove(header::AUTHORIZATION);
             current

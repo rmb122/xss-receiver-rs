@@ -61,7 +61,7 @@ Read `XSS_RECEIVER_CONFIG` from the environment before asking for connection det
 { "api_base": "https://example.com/super_admin/api", "token": "xrt_..." }
 ```
 
-`api_base` is the complete admin API URL including the configured prefix and `/api`. Use
+`api_base` is the complete admin API URL including any proxy prefix, the admin path and `/api`. Use
 `Authorization: Bearer <token>` for management requests only. Never print the configuration or
 token. If configuration is missing, use information already provided, then ask only for missing
 fields. Report malformed JSON before calling the API. The admin API reference also covers password
@@ -85,6 +85,19 @@ login.
    remain queryable after expiry.
 4. Release the address with `DELETE /webhook/{id}` once no further callbacks are needed. Otherwise
    the server retires it at expiry.
+
+## Persistent route addresses
+
+Before creating a persistent route or uploading its handler, call `GET /system/meta`.
+
+- For HTTP, append the route path to `public_url`. Keep the proxy prefix out of the route pattern.
+- For DNS, check `dns_enabled` first. If false, report that the DNS listener is disabled and stop
+  before creating a route or offering an address, even if the user supplied a domain.
+  If true, use `public_domain` as the suffix for a full DNS name.
+
+If the listener is enabled and the relevant address is `null`, use an address the user supplied
+or ask for the missing value. Do not allocate a webhook or infer public addresses from `api_base`.
+See the [address examples](admin-api.md#public-addresses).
 
 ## Key things to remember
 

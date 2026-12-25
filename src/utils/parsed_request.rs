@@ -1,7 +1,10 @@
 use std::{borrow::Cow, collections::HashMap, net::SocketAddr};
 
 use anyhow::anyhow;
-use axum::{body::Body, http::Request};
+use axum::{
+    body::Body,
+    http::{HeaderMap, Request, header},
+};
 use encoding_rs::Encoding;
 use futures::TryStreamExt;
 use multer::Multipart;
@@ -29,6 +32,33 @@ pub fn normalize_header_name(name: &str) -> String {
             normalized
         })
         .collect()
+}
+
+fn public_headers(headers: &HeaderMap) -> KeyValues {
+    let session_name = header::AUTHORIZATION;
+    let mut result = KeyValues::new();
+    for (name, raw) in headers {
+        let mut value = String::from_utf8_lossy(raw.as_bytes());
+        // The root-scoped login cookie must never reach route scripts or request logs.
+        if name == header::COOKIE && value.contains(session_name.as_str()) {
+            let remaining = value
+                .split(';')
+                .map(str::trim)
+                .filter(|cookie| {
+                    cookie
+                        .split_once('=')
+                        .is_none_or(|(key, _)| key.trim_end() != session_name.as_str())
+                })
+                .collect::<Vec<_>>()
+                .join("; ");
+            if remaining.is_empty() {
+                continue;
+            }
+            value = Cow::Owned(remaining);
+        }
+        result.insert(normalize_header_name(name.as_str()), value.into_owned());
+    }
+    result
 }
 
 #[derive(Debug)]
@@ -77,15 +107,7 @@ impl ParsedRequest {
                 }
                 parsed_query
             },
-            headers: request
-                .headers()
-                .iter()
-                .fold(KeyValues::new(), |mut headers, kv| {
-                    let key = normalize_header_name(kv.0.as_str());
-                    let value = String::from_utf8_lossy(kv.1.as_bytes()).to_string();
-                    headers.insert(key, value);
-                    headers
-                }),
+            headers: public_headers(request.headers()),
             raw_body: Vec::new(),
             parsed_body: ParsedRequestBody::None,
         };
@@ -240,5 +262,27 @@ impl ParsedRequest {
         }
 
         return Err(anyhow!("not a valid content-type in request"));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn public_requests_exclude_only_the_login_cookie() {
+        let mut headers = HeaderMap::new();
+        headers.append(
+            header::COOKIE,
+            "lang=en; authorization=session; theme=dark"
+                .parse()
+                .unwrap(),
+        );
+        headers.append(header::COOKIE, "authorization=another".parse().unwrap());
+        let parsed = public_headers(&headers);
+        assert_eq!(
+            parsed.get_all(&"Cookie".to_owned()).unwrap(),
+            &["lang=en; theme=dark"]
+        );
     }
 }

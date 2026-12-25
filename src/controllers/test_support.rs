@@ -33,7 +33,7 @@ pub(super) async fn with_database(
         db::run_migrations(&pool).await?;
         users::create_init_admin_user(&pool).await?;
         let mut config = crate::startup_config::parse(include_str!("../../config_example.toml"))?;
-        config.storage_path = storage_path.to_string_lossy().into_owned();
+        config.system.storage_path = storage_path.to_string_lossy().into_owned();
         config.http_server.admin_prefix = "/test-admin/".into();
         config.ip2region.ipv4_db.clear();
         config.ip2region.ipv6_db.clear();

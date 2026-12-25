@@ -276,8 +276,8 @@ mod tests {
             std::env::temp_dir().join(format!("xss-response-headers-{}", rand::random::<u64>()));
         let mut config =
             crate::startup_config::parse(include_str!("../../config_example.toml")).unwrap();
-        config.storage_path = root.to_str().unwrap().to_owned();
-        let storage = Storage::new(&config.storage_path).unwrap();
+        config.system.storage_path = root.to_str().unwrap().to_owned();
+        let storage = Storage::new(&config.system.storage_path).unwrap();
         storage
             .user()
             .write(

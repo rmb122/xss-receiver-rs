@@ -13,6 +13,36 @@ use crate::{
 
 const SKILL_ARCHIVE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/xss-receiver-skill.zip"));
 
+#[derive(Serialize, utoipa::ToSchema)]
+pub struct SystemMeta {
+    /// Public HTTP base URL, including the proxy prefix, without a trailing slash.
+    public_url: Option<String>,
+    /// Whether the DNS listener is enabled, independently of the public domain.
+    dns_enabled: bool,
+    /// Public DNS domain, or null if unset or the listener is disabled.
+    public_domain: Option<String>,
+}
+
+/// Get public addresses and DNS availability.
+#[utoipa::path(get, path = "/meta", responses((status = OK, body = Response<SystemMeta>)))]
+pub async fn get_meta(
+    State(ctx): State<Context>,
+    _user: AuthenticatedUser,
+) -> Response<SystemMeta> {
+    let config = &ctx.config;
+    Response::ok().payload(SystemMeta {
+        public_url: config
+            .http_server
+            .normalized_public_url()
+            .map(str::to_owned),
+        dns_enabled: config.dns_server.enabled(),
+        public_domain: config
+            .dns_server
+            .active_domain()
+            .map(|domain| domain.to_ascii()),
+    })
+}
+
 #[derive(Serialize, Deserialize, utoipa::ToSchema)]
 pub struct PaginatedSystemLogResponse {
     pub data: Vec<SystemLog>,

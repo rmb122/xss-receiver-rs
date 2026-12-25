@@ -1,7 +1,13 @@
 use std::sync::{Arc, RwLock};
 
-use axum::{Router, http::StatusCode, response::IntoResponse};
+use axum::{
+    Json, Router,
+    http::StatusCode,
+    response::{IntoResponse, Redirect},
+    routing::get,
+};
 use diesel_async::{AsyncPgConnection, pooled_connection::bb8};
+use hickory_proto::rr::Name;
 
 use jsonwebtoken::Algorithm;
 use log::error;
@@ -14,6 +20,7 @@ use crate::{
     db::{dns_route::helper::get_all_dns_routes, http_route::helper::get_all_http_routes},
     dispatcher::{
         DnsDispatcher, DnsRoute, HttpDispatcher, HttpRoute, ScriptCache, ScriptHttpClient,
+        resolve_dns_webhook, resolve_http_webhook,
     },
     startup_config::StartupConfig,
     storage::Storage,
@@ -87,7 +94,7 @@ impl Context {
 
         let mut conn = pool.get().await?;
 
-        let storage = Storage::new(&config.storage_path)?;
+        let storage = Storage::new(&config.system.storage_path)?;
         let script_cache = ScriptCache::new(&config.script.cache);
         let script_http_client = ScriptHttpClient::new(&config.script.http)?;
 
@@ -139,6 +146,32 @@ impl Context {
     pub async fn db_conn(&self) -> anyhow::Result<bb8::PooledConnection<'_, AsyncPgConnection>> {
         Ok(self.pool.get().await?)
     }
+
+    pub(crate) async fn resolve_http(&self, path: &str) -> anyhow::Result<Option<Arc<HttpRoute>>> {
+        if let Some(route) = resolve_http_webhook(self, path).await? {
+            return Ok(Some(route));
+        }
+        Ok(self
+            .http_dispatcher
+            .read()
+            .expect("lock poisoned")
+            .dispatch_key(path))
+    }
+
+    pub(crate) async fn resolve_dns(
+        &self,
+        name: &Name,
+        query_name: &str,
+    ) -> anyhow::Result<Option<Arc<DnsRoute>>> {
+        if let Some(route) = resolve_dns_webhook(self, name, query_name).await? {
+            return Ok(Some(route));
+        }
+        Ok(self
+            .dns_dispatcher
+            .read()
+            .expect("lock poisoned")
+            .dispatch_key(query_name))
+    }
 }
 
 const OPEN_API_URL: &str = "/api-docs/openapi.json";
@@ -179,6 +212,7 @@ pub fn get_app_router(context: Context) -> Router<()> {
     let system_router = OpenApiRouter::new()
         .nest("/user", user_router)
         .nest("/token", token_router)
+        .routes(routes!(system::get_meta))
         .routes(routes!(system::get_system_logs))
         .routes(routes!(system::download_skill));
 
@@ -211,44 +245,38 @@ pub fn get_app_router(context: Context) -> Router<()> {
         .nest("/file", file_router)
         .split_for_parts();
 
-    let prefix = &context.config.http_server.admin_prefix;
-    let prefix = prefix.strip_suffix("/").unwrap_or(prefix);
+    let http = &context.config.http_server;
+    let prefix = http.admin_prefix.trim_end_matches('/');
+    let public_admin = http.public_admin_path();
+    let public_admin = public_admin.trim_end_matches('/');
 
-    // 为 OpenAPI 文档添加服务器前缀
-    if !prefix.is_empty() && prefix != "/" {
-        openapi.servers = Some(vec![Server::new(prefix)]);
+    if http.openapi {
+        let public_api = format!("{public_admin}/api");
+        openapi.servers = Some(vec![Server::new(&public_api)]);
+        // Swagger UI's built-in redirect omits the parent router and proxy paths.
+        let swagger =
+            SwaggerUi::new("/").config(Config::from(format!("{public_api}{OPEN_API_URL}")));
+        admin_api_router = admin_api_router
+            .route(OPEN_API_URL, get(Json(openapi)))
+            .route(
+                "/swagger-ui",
+                get(Redirect::to(&format!("{public_api}/swagger-ui/"))),
+            )
+            .nest("/swagger-ui/", swagger.into());
     }
 
-    // add open api
-    if context.config.http_server.openapi {
-        admin_api_router = admin_api_router.merge(
-            SwaggerUi::new("/swagger-ui")
-                .url(OPEN_API_URL, openapi)
-                .config(Config::from(format!("{}/api{}", prefix, OPEN_API_URL))),
-        );
-    }
-
-    // 访问不带尾部斜杠的前缀时, 跳转到带斜杠的版本 (如 /test -> /test/)
-    let redirect_location = format!("{}/", prefix);
-
-    // add frontend static file routes
     let admin_router = Router::new()
-        .route(
-            "/",
-            axum::routing::get(
-                move || async move { axum::response::Redirect::to(&redirect_location) },
-            ),
-        )
-        .route("/{*path}", axum::routing::get(frontend::serve))
+        .route("/", get(Redirect::to(&format!("{public_admin}/"))))
+        .route("/{*path}", get(frontend::serve))
         .nest("/api", admin_api_router);
 
-    if prefix.is_empty() || prefix == "/" {
+    if prefix.is_empty() {
         error!("prefix must not a root path");
     }
 
     return Router::new()
-        .route(&format!("{}/", prefix), axum::routing::get(frontend::index))
-        .nest(&prefix, admin_router)
+        .route(&format!("{prefix}/"), get(frontend::index))
+        .nest(prefix, admin_router)
         .fallback(index::index)
         .with_state(context);
 }
@@ -276,18 +304,43 @@ where
 }
 
 #[cfg(test)]
-mod route_update_tests {
-    use axum::{Json, extract::State};
+mod router_tests {
+    use axum::{
+        Json,
+        body::Body,
+        extract::State,
+        http::{Request, header},
+    };
     use diesel_async::{AsyncConnection, AsyncPgConnection, SimpleAsyncConnection};
     use futures::future::join_all;
     use serde_json::{Value, json};
+    use tower::ServiceExt;
 
     use super::{
         Context,
         auth::{AuthenticatedUser, LoggedUser},
-        dns_route, http_route,
+        dns_route, get_app_router, http_route,
+        test_support::with_database,
     };
     use crate::db;
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    #[ignore = "requires PostgreSQL via TEST_DATABASE_URL"]
+    async fn admin_redirects_preserve_the_proxy_prefix() -> anyhow::Result<()> {
+        with_database(async |mut ctx| {
+            std::sync::Arc::make_mut(&mut ctx.config)
+                .http_server
+                .public_url = Some("https://example.org/abc/".parse()?);
+            let app = get_app_router(ctx);
+            for path in ["/test-admin", "/test-admin/api/swagger-ui"] {
+                let request = Request::get(path).body(Body::empty())?;
+                let response = app.clone().oneshot(request).await?;
+                assert_eq!(response.headers()[header::LOCATION], format!("/abc{path}/"));
+            }
+            Ok(())
+        })
+        .await
+    }
 
     #[derive(Clone, Copy, Debug)]
     enum Protocol {
@@ -480,7 +533,7 @@ mod route_update_tests {
             }
             let mut config =
                 crate::startup_config::parse(include_str!("../../config_example.toml"))?;
-            config.storage_path = storage_path.to_string_lossy().into_owned();
+            config.system.storage_path = storage_path.to_string_lossy().into_owned();
             config.ip2region.ipv4_db.clear();
             config.ip2region.ipv6_db.clear();
             let ctx = Context::new(&config, pool).await?;

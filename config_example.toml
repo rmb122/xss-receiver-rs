@@ -1,8 +1,10 @@
+[system]
 db_url = "postgres://postgres:postgres@database/postgres"
 storage_path = "/tmp/"
 
 [http_server]
 listen = "0.0.0.0:8000"
+public_url = ""                    # Empty disables HTTP webhooks
 openapi = true
 jwt_secret = "TEST_VALUE"          # empty means random value
 jwt_expire_time = 604800           # 7 days
@@ -12,10 +14,9 @@ max_body_size = 3145728            # 3MB
 
 [dns_server]
 listen = ""
+public_domain = ""                 # Empty disables DNS webhooks
 
 [webhook]
-http_url = ""
-dns_domain = ""
 default_ttl = 86400
 max_ttl = 259200
 

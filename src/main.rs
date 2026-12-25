@@ -49,7 +49,7 @@ async fn main() {
         }
     };
 
-    let db_pool = establish_db_connection(&config.db_url).await;
+    let db_pool = establish_db_connection(&config.system.db_url).await;
     let db_pool = match db_pool {
         Ok(db_pool) => db_pool,
         Err(err) => {
@@ -80,7 +80,7 @@ async fn main() {
         } else {
             "disabled"
         },
-        if config.dns_server.listen.len() > 0 {
+        if config.dns_server.enabled() {
             &config.dns_server.listen
         } else {
             "disabled"
@@ -113,7 +113,7 @@ async fn main() {
         );
     }
 
-    if !config.dns_server.listen.is_empty() {
+    if config.dns_server.enabled() {
         let dns_context = context.clone();
         servers.push(async move { utils::dns_server::start(dns_context).await }.boxed());
     }

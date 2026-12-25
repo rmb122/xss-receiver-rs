@@ -75,11 +75,13 @@ docker compose logs server | grep "admin user created"
 配置文件为 TOML 格式，可参考 `config_example.toml`。主要字段如下：
 
 ```toml
+[system]
 db_url = "postgres://postgres:postgres@database/postgres"  # PostgreSQL 连接串
 storage_path = "/tmp/"                                     # 文件存储根目录
 
 [http_server]
 listen = "0.0.0.0:8000"   # HTTP 监听地址，留空则不启动 HTTP 服务
+public_url = ""           # 公开访问地址, 例如 https://example.com/abc
 openapi = true            # 是否启用 OpenAPI / Swagger 文档
 jwt_secret = "TEST_VALUE" # JWT 密钥，留空为随机
 jwt_expire_time = 259200  # JWT 有效期（秒），默认 3 天
@@ -91,10 +93,9 @@ max_body_size = 3145728   # 最大请求体大小（字节），默认 3MB
 
 [dns_server]
 listen = ""               # DNS 监听地址，留空则不启动 DNS 服务
+public_domain = ""        # 指向本服务的域名后缀, 例如 dns.example.com
 
 [webhook]
-http_url = ""             # e.g. https://example.com/abc
-dns_domain = ""           # e.g. hooks.example.com
 default_ttl = 86400       # seconds
 max_ttl = 259200          # seconds
 
@@ -124,12 +125,22 @@ ipv6_db = "docker/ip2region_v6.xdb"  # IPv6 归属地库路径
 xss-receiver-rs <config_file>
 ```
 
+`http_server.public_url` 和 `dns_server.public_domain` 都可以省略或留空.
+登录后可通过 `GET /system/meta` 查询这两个公开地址. 未配置的字段返回 `null`,
+对应协议的 Webhook 不可用. 只要启用了监听, 普通路由仍可使用.
+当 `dns_enabled` 为 `false` 时, 服务不接收 DNS 查询, 即使配置了域名,
+`public_domain` 也会返回 `null`.
+
+如果 `public_url` 为 `https://example.com/abc`, 请让反向代理在转发前去掉 `/abc`.
+例如, 访问 `https://example.com/abc/status` 时, HTTP 路由匹配 `/status`.
+Webhook 返回的地址也包含 `/abc`. 上述配置下, 后台入口为 `https://example.com/abc/super_admin/`.
+DNS 路由填写完整域名, 例如 `status.dns.example.com`.
+
+后台登录 Cookie 的路径为 `/`. HTTP 日志和路由脚本会排除名为 `authorization` 的 Cookie.
+
 ## 临时 Webhook 和文件
 
-在 `[webhook]` 中填写对外的 HTTP 地址和指向本服务的 DNS 域名. `http_url` 可带路径前缀, 例如
-`https://example.com/abc`. 申请后返回的 `address` 会包含此前缀, 反向代理须保留完整路径.
-前缀不能与 `admin_prefix` 相同或位于其下.
-协议未监听或对应配置留空时, 该协议无法申请 Webhook. 管理后台地址可以与公网地址不同.
+申请 Webhook 需要启用对应协议的监听并配置公开地址. 在 `[webhook]` 中设置默认和最长有效期.
 
 在后台的 Webhook 页选择协议, 申请后即可复制地址. 有效期留空时, 表单会省略 `ttl`,
 使用服务端的 `default_ttl`. 输入 `0` 或负数时, 服务端会报错.
@@ -413,7 +424,7 @@ token 撤销或所属账户被删除后失效, 服务重启, JWT 密钥变化和
 export XSS_RECEIVER_CONFIG='{"api_base":"https://example.com/super_admin/api","token":"xrt_..."}'
 ```
 
-`api_base` 是包含管理前缀和 `/api` 的完整管理接口地址.
+`api_base` 是完整的管理接口地址, 包括反向代理前缀 (如有), 管理前缀和 `/api`.
 Skill 默认申请 Webhook 并直接使用服务端返回的地址. 只有用户明确要求持久化时才使用普通路由.
 
 ## 本地开发

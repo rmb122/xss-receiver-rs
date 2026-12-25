@@ -77,13 +77,7 @@ pub async fn login(
             let mut response_headers = HeaderMap::new();
             response_headers.insert(
                 header::SET_COOKIE,
-                format!(
-                    "{}={}; Path={}; HttpOnly",
-                    header::AUTHORIZATION,
-                    token,
-                    ctx.config.http_server.admin_prefix
-                )
-                .parse()?,
+                format!("{}={token}; Path=/; HttpOnly", header::AUTHORIZATION).parse()?,
             );
 
             return Ok((response_headers, Response::<()>::ok().payload(())));

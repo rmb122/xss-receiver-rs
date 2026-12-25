@@ -23,15 +23,12 @@ use crate::{
 const TEXT_PLAIN: &str = "text/plain; charset=utf-8";
 
 fn public_base(config: &StartupConfig, protocol: Protocol) -> Option<Cow<'_, str>> {
-    let webhook = &config.webhook;
     match protocol {
-        Protocol::Http if !config.http_server.listen.is_empty() => {
-            let url = webhook.http_url.as_ref()?;
-            Some(Cow::Borrowed(url.as_str().trim_end_matches('/')))
-        }
-        Protocol::Dns if !config.dns_server.listen.is_empty() => {
-            Some(Cow::Owned(webhook.dns_domain.as_ref()?.to_ascii()))
-        }
+        Protocol::Http if !config.http_server.listen.is_empty() => config
+            .http_server
+            .normalized_public_url()
+            .map(Cow::Borrowed),
+        Protocol::Dns => Some(Cow::Owned(config.dns_server.active_domain()?.to_ascii())),
         _ => None,
     }
 }
@@ -257,7 +254,7 @@ mod tests {
     -> anyhow::Result<()> {
         with_database(async |mut ctx| {
             let config = std::sync::Arc::make_mut(&mut ctx.config);
-            config.webhook = toml::from_str(r#"dns_domain = "XN--FSQU00A.Example.""#)?;
+            config.dns_server.public_domain = Some(Name::from_ascii("xn--fsqu00a.example")?);
             config.dns_server.listen = "127.0.0.1:0".into();
             let token = jwt(&ctx, 1, "admin")?;
             let app = get_app_router(ctx.clone());
@@ -292,6 +289,13 @@ mod tests {
                 .listen
                 .clear();
             let disabled = get_app_router(ctx);
+            let meta = call(
+                &disabled,
+                request("GET", "/system/meta", &token, Value::Null),
+            )
+            .await?;
+            anyhow::ensure!(meta["payload"]["dns_enabled"] == false);
+            anyhow::ensure!(meta["payload"]["public_domain"].is_null());
             let list = call(&disabled, request("GET", "/webhook", &token, Value::Null)).await?;
             anyhow::ensure!(
                 list["payload"][0]["id"] == id && list["payload"][0]["address"].is_null()
@@ -305,8 +309,9 @@ mod tests {
     #[ignore = "requires PostgreSQL via TEST_DATABASE_URL"]
     async fn expiry_and_slug_reuse_preserve_separate_webhook_logs() -> anyhow::Result<()> {
         with_database(async |mut ctx| {
-            std::sync::Arc::make_mut(&mut ctx.config).webhook.http_url =
-                Some("https://example.org/abc/".parse()?);
+            std::sync::Arc::make_mut(&mut ctx.config)
+                .http_server
+                .public_url = Some("https://example.org/abc/".parse()?);
             let token = jwt(&ctx, 1, "admin")?;
             let app = get_app_router(ctx.clone());
             let created = call(
@@ -317,13 +322,14 @@ mod tests {
             let id = created["payload"]["id"].as_i64().unwrap() as i32;
             let mut conn = ctx.db_conn().await?;
             let slug = helper::find(&mut conn, id).await?.unwrap().info.slug;
-            let base = format!("/abc/{slug}");
+            let base = format!("/{slug}");
             anyhow::ensure!(created["payload"].get("slug").is_none());
-            anyhow::ensure!(created["payload"]["address"] == format!("https://example.org{base}"));
+            anyhow::ensure!(
+                created["payload"]["address"] == format!("https://example.org/abc{base}")
+            );
             anyhow::ensure!(ctx.resolve_http(&base).await?.is_some());
-            anyhow::ensure!(ctx.resolve_http(&format!("/{slug}")).await?.is_none());
-            anyhow::ensure!(ctx.resolve_http(&format!("/abc2/{slug}")).await?.is_none());
-            anyhow::ensure!(ctx.resolve_http(&format!("/abc/{id}")).await?.is_none());
+            anyhow::ensure!(ctx.resolve_http(&format!("/abc{base}")).await?.is_none());
+            anyhow::ensure!(ctx.resolve_http(&format!("/{id}")).await?.is_none());
             let path = format!("{base}/page");
             add_matching_route(&app, &token, "/http_route", &path).await?;
             let update =

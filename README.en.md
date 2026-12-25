@@ -82,11 +82,13 @@ docker compose logs server | grep "admin user created"
 The config file is in TOML format; see `config_example.toml`. Key fields:
 
 ```toml
+[system]
 db_url = "postgres://postgres:postgres@database/postgres"  # PostgreSQL connection string
 storage_path = "/tmp/"                                     # root directory for file storage
 
 [http_server]
 listen = "0.0.0.0:8000"   # HTTP listen address; empty disables the HTTP server
+public_url = ""           # public base URL, e.g. https://example.com/abc
 openapi = true            # enable OpenAPI / Swagger docs
 jwt_secret = "TEST_VALUE" # JWT key; empty means random
 jwt_expire_time = 259200  # JWT lifetime in seconds, default 3 days
@@ -99,10 +101,9 @@ max_body_size = 3145728   # max request body size in bytes, default 3MB
 
 [dns_server]
 listen = ""               # DNS listen address; empty disables the DNS server
+public_domain = ""        # delegated domain, e.g. dns.example.com
 
 [webhook]
-http_url = ""             # e.g. https://example.com/abc
-dns_domain = ""           # e.g. hooks.example.com
 default_ttl = 86400       # seconds
 max_ttl = 259200          # seconds
 
@@ -132,12 +133,23 @@ Run with:
 xss-receiver-rs <config_file>
 ```
 
+You can omit `http_server.public_url` and `dns_server.public_domain` or leave them empty.
+The authenticated endpoint `GET /system/meta` returns `null` for each unset address.
+This disables webhooks for that protocol. Regular routes still work if the listener is enabled.
+When `dns_enabled` is `false`, the server does not receive DNS queries and `public_domain` is
+`null` even if a domain is configured.
+
+If `public_url` is `https://example.com/abc`, configure the reverse proxy to strip `/abc` before
+forwarding requests. For example, `https://example.com/abc/status` matches the HTTP route `/status`.
+Webhook URLs also include `/abc`. With the admin prefix above, the admin panel is available at
+`https://example.com/abc/super_admin/`. Use full names such as `status.dns.example.com` for DNS routes.
+
+The admin login cookie uses `Path=/`. HTTP logs and route scripts exclude the `authorization` cookie.
+
 ## Temporary webhooks and files
 
-Set the public HTTP base URL and delegated DNS domain in `[webhook]`. A path prefix in `http_url`,
-such as `https://example.com/abc`, is included in the returned `address`. Reverse proxies must
-preserve the full path. Keep the prefix outside `admin_prefix`. Each protocol needs a nonempty public
-address and an active listener. The admin API can use a separate origin.
+Each webhook protocol needs a public address and an active listener. Set the default and maximum
+lifetimes in `[webhook]`.
 
 On the Webhook page, select a protocol and copy the allocated address. Leave the lifetime blank
 to omit `ttl` and use `default_ttl`. The server rejects zero and negative values. HTTP
@@ -453,9 +465,9 @@ Point your AI assistant at the skill directory's `SKILL.md` and provide configur
 export XSS_RECEIVER_CONFIG='{"api_base":"https://example.com/super_admin/api","token":"xrt_..."}'
 ```
 
-`api_base` includes the admin prefix and `/api`. The skill uses temporary webhooks by default and
-takes the callback address from the server. It uses persistent routes only when the user explicitly
-requests persistence.
+`api_base` includes any proxy prefix, the admin path and `/api`. The skill uses temporary webhooks
+by default and takes the callback address from the server. It uses persistent routes only when the
+user explicitly requests persistence.
 
 ## Local Development
 

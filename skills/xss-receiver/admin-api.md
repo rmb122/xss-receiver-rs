@@ -13,8 +13,8 @@ Read `XSS_RECEIVER_CONFIG` from the environment without printing it or the token
 ```
 
 The examples use `$BASE` for `api_base` without the trailing slash and `$TOKEN` for the supplied
-token. The base includes the admin prefix and `/api`. Send authorization only to that management
-API. Use the server-provided public addresses for callbacks.
+token. Include any proxy prefix, the admin path and `/api` in the base. Send authorization only to
+that management API. Use the server-provided public addresses for callbacks.
 
 ## Conventions
 
@@ -39,8 +39,7 @@ curl -s -H "Authorization: Bearer $TOKEN" "$BASE/system/user/current"
 Alternatively, when the human supplies username/password credentials:
 
 1. `POST $BASE/system/user/login` with body `{"username":"...","password":"..."}`.
-2. On success, `Set-Cookie: authorization=<jwt>; Path=<admin_prefix>; HttpOnly` contains the JWT; it
-   is not returned in `payload`.
+2. On success, the server sets the `authorization` cookie with `Path=/` and `HttpOnly`.
 3. Send that cookie or use its JWT value as `$TOKEN` in the examples below.
 
 ```bash
@@ -156,6 +155,29 @@ curl -s -H "Authorization: Bearer $TOKEN" -X POST "$BASE/file/upload" \
   -F "file=@collect.hjs"
 ```
 
+## Public addresses
+
+For persistent routes, send an authenticated `GET /system/meta`. An example response `payload` is
+shown below.
+
+```json
+{
+  "public_url": "https://example.com/abc",
+  "dns_enabled": true,
+  "public_domain": "dns.example.com"
+}
+```
+
+When `dns_enabled` is false, the server cannot receive DNS queries and `public_domain` is `null`
+even if a domain is configured. Stop before creating a DNS route. When `dns_enabled` is true and
+`public_domain` is `null`, a user-supplied domain can still be used for a persistent route.
+A `null` public address disables webhooks for that protocol.
+
+- For `https://example.com/abc/status`, set the HTTP `PLAIN` pattern to `/status`. The proxy removes
+  `/abc` before forwarding requests. Keep `/abc` when sharing the public URL.
+- For `status.dns.example.com`, set the DNS `PLAIN` pattern to `status.dns.example.com`. The server
+  matches the full name and does not append a suffix.
+
 ## Persistent HTTP routes (`/http_route`)
 
 | Method | Path          | body                           | Notes  |
@@ -210,8 +232,8 @@ JSON
 
 - Create/update body fields are the same as HTTP routes (`pattern_kind` / `pattern` / `priority` /
   `timeout` / `catalog` / `handler_kind` / `handler` / `write_log` / `comment`).
-- `pattern` is a domain name (PLAIN is normalized: trailing `.` removed, lowercased). `handler`
-  points to a `.djs` file (SCRIPT) or a `.djson` file (STATIC).
+- Match the full domain in lowercase without a trailing `.`. For internationalized domains, use
+  Unicode in patterns. `handler` points to a `.djs` file (SCRIPT) or a `.djson` file (STATIC).
 - **Delete/update use the field `route_id`** (note: HTTP routes use `http_route_id` — easy to mix
   up).
 

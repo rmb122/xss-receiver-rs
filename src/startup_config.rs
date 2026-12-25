@@ -8,9 +8,7 @@ use url::Url;
 
 #[derive(Clone, Deserialize)]
 pub struct StartupConfig {
-    pub db_url: String,
-    pub storage_path: String,
-
+    pub system: System,
     pub ip2region: Ip2Region,
     pub http_server: HttpServer,
     pub dns_server: DnsServer,
@@ -21,17 +19,41 @@ pub struct StartupConfig {
 }
 
 #[derive(Clone, Deserialize)]
-#[serde(default)]
-pub struct Webhook {
-    #[serde(deserialize_with = "parse_http_url")]
-    pub http_url: Option<Url>,
-    #[serde(deserialize_with = "parse_dns_domain")]
-    pub dns_domain: Option<Name>,
-    pub default_ttl: i64,
-    pub max_ttl: i64,
+pub struct System {
+    pub db_url: String,
+    pub storage_path: String,
 }
 
-fn parse_http_url<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<Url>, D::Error> {
+#[derive(Clone, Deserialize)]
+pub struct HttpServer {
+    pub listen: String,
+    #[serde(default, deserialize_with = "parse_public_url")]
+    pub public_url: Option<Url>,
+    pub openapi: bool,
+    pub jwt_secret: String,
+    pub jwt_expire_time: i64,
+    pub real_addr_header: String,
+    pub admin_prefix: String,
+    pub max_body_size: i64,
+}
+
+impl HttpServer {
+    pub fn public_admin_path(&self) -> String {
+        let prefix = self
+            .public_url
+            .as_ref()
+            .map_or("", |url| url.path().trim_end_matches('/'));
+        format!("{prefix}{}", self.admin_prefix)
+    }
+
+    pub fn normalized_public_url(&self) -> Option<&str> {
+        self.public_url
+            .as_ref()
+            .map(|url| url.as_str().trim_end_matches('/'))
+    }
+}
+
+fn parse_public_url<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<Url>, D::Error> {
     let value = String::deserialize(deserializer)?;
     if value.is_empty() {
         return Ok(None);
@@ -41,7 +63,26 @@ fn parse_http_url<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<U
         .map_err(serde::de::Error::custom)
 }
 
-fn parse_dns_domain<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<Name>, D::Error> {
+#[derive(Clone, Deserialize)]
+pub struct DnsServer {
+    pub listen: String,
+    #[serde(default, deserialize_with = "parse_public_domain")]
+    pub public_domain: Option<Name>,
+}
+
+impl DnsServer {
+    pub fn enabled(&self) -> bool {
+        !self.listen.is_empty()
+    }
+
+    pub fn active_domain(&self) -> Option<&Name> {
+        self.public_domain.as_ref().filter(|_| self.enabled())
+    }
+}
+
+fn parse_public_domain<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<Name>, D::Error> {
     let value = String::deserialize(deserializer)?;
     if value.is_empty() {
         return Ok(None);
@@ -50,11 +91,16 @@ fn parse_dns_domain<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option
     Ok(Some(domain.to_lowercase()))
 }
 
+#[derive(Clone, Deserialize)]
+#[serde(default)]
+pub struct Webhook {
+    pub default_ttl: i64,
+    pub max_ttl: i64,
+}
+
 impl Default for Webhook {
     fn default() -> Self {
         Self {
-            http_url: None,
-            dns_domain: None,
             default_ttl: 86400,
             max_ttl: 259200,
         }
@@ -62,7 +108,7 @@ impl Default for Webhook {
 }
 
 impl Webhook {
-    fn validate(&self, admin_prefix: &str) -> anyhow::Result<()> {
+    fn validate(&self) -> anyhow::Result<()> {
         ensure!(
             self.default_ttl > 0 && self.default_ttl <= self.max_ttl,
             "webhook.default_ttl must be positive and at most webhook.max_ttl"
@@ -73,28 +119,6 @@ impl Webhook {
                 .is_some(),
             "webhook.max_ttl is too large"
         );
-        if let Some(url) = &self.http_url {
-            ensure!(
-                matches!(url.scheme(), "http" | "https")
-                    && url.username().is_empty()
-                    && url.password().is_none()
-                    && url.query().is_none()
-                    && url.fragment().is_none(),
-                "webhook.http_url must be an HTTP or HTTPS URL without credentials, query or fragment"
-            );
-            let admin = admin_prefix.trim_end_matches('/');
-            ensure!(
-                admin.is_empty()
-                    || !(url.path() == admin || url.path().starts_with(&format!("{admin}/"))),
-                "webhook.http_url path must be outside http_server.admin_prefix"
-            );
-        }
-        if let Some(domain) = &self.dns_domain {
-            ensure!(
-                domain.iter().next().is_some() && domain.prepend_label("0000000000000000").is_ok(),
-                "invalid webhook.dns_domain"
-            );
-        }
         Ok(())
     }
 
@@ -158,22 +182,6 @@ impl Script {
 pub struct Ip2Region {
     pub ipv4_db: String,
     pub ipv6_db: String,
-}
-
-#[derive(Clone, Deserialize)]
-pub struct HttpServer {
-    pub listen: String,
-    pub openapi: bool,
-    pub jwt_secret: String,
-    pub jwt_expire_time: i64,
-    pub real_addr_header: String,
-    pub admin_prefix: String,
-    pub max_body_size: i64,
-}
-
-#[derive(Clone, Deserialize)]
-pub struct DnsServer {
-    pub listen: String,
 }
 
 #[derive(Clone, Deserialize)]
@@ -245,16 +253,31 @@ fn default_script_http_max_redirects() -> usize {
 
 pub fn parse(cfg: &str) -> anyhow::Result<StartupConfig> {
     let cfg: StartupConfig = toml::from_str(cfg)?;
-    cfg.webhook.validate(&cfg.http_server.admin_prefix)?;
+    ensure!(
+        !cfg.system.storage_path.is_empty(),
+        "system.storage_path must not be empty"
+    );
+    if let Some(url) = &cfg.http_server.public_url {
+        ensure!(
+            matches!(url.scheme(), "http" | "https")
+                && url.username().is_empty()
+                && url.password().is_none()
+                && url.query().is_none()
+                && url.fragment().is_none(),
+            "http_server.public_url must be an HTTP or HTTPS URL without credentials, query or fragment"
+        );
+    }
+    if let Some(domain) = &cfg.dns_server.public_domain {
+        ensure!(
+            domain.iter().next().is_some() && domain.prepend_label("0000000000000000").is_ok(),
+            "invalid dns_server.public_domain"
+        );
+    }
+    cfg.webhook.validate()?;
     ensure!(
         cfg.script.default_timeout > 0 && cfg.script.default_timeout <= cfg.script.max_timeout,
         "script.default_timeout must be positive and at most script.max_timeout"
     );
-    if cfg.storage_path.is_empty() {
-        return Err(anyhow::anyhow!(
-            "upload_storage_path in config is empty, you must specify a path"
-        ));
-    }
     if cfg.script.cache.max_entries == 0 {
         return Err(anyhow::anyhow!(
             "script.cache.max_entries must be greater than 0"
@@ -288,11 +311,13 @@ mod tests {
     use super::parse;
 
     const CONFIG_PREFIX: &str = r#"
+[system]
 db_url = "postgres://localhost/test"
 storage_path = "/tmp"
 
 [http_server]
 listen = "127.0.0.1:8000"
+public_url = "https://example.org/admin/abc/"
 openapi = false
 jwt_secret = "test"
 jwt_expire_time = 60
@@ -302,6 +327,7 @@ max_body_size = 1024
 
 [dns_server]
 listen = ""
+public_domain = "XN--FSQU00A.Example."
 
 [ip2region]
 ipv4_db = ""
@@ -399,14 +425,13 @@ timeout = 0
     }
 
     #[test]
-    fn webhook_http_prefix_must_stay_outside_admin_routes() {
-        let with_base = |base: &str| {
-            parse(&format!(
-                "{CONFIG_PREFIX}\n[webhook]\nhttp_url = \"{base}\""
-            ))
-        };
-        assert!(with_base("https://example.org/admin-hooks/abc/").is_ok());
-        assert!(with_base("https://example.org/admin/hooks").is_err());
+    fn server_addresses_allow_a_proxy_prefix_and_normalize_the_public_domain() {
+        let config = parse(CONFIG_PREFIX).unwrap();
+        assert_eq!(config.http_server.public_admin_path(), "/admin/abc/admin");
+        assert_eq!(
+            config.dns_server.public_domain.unwrap().to_ascii(),
+            "xn--fsqu00a.example"
+        );
     }
 
     #[test]

@@ -11,6 +11,9 @@ pub use dns_route::{
 pub use http_route::HttpRoute;
 pub use script_engine::cache::ScriptCache;
 pub use script_engine::http_client::ScriptHttpClient;
+pub(crate) use webhook::{
+    resolve_dns as resolve_dns_webhook, resolve_http as resolve_http_webhook,
+};
 
 #[cfg(test)]
 mod script_timeout_tests {
