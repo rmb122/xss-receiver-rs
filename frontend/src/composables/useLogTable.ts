@@ -1,11 +1,43 @@
 import { onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import type { DataTableHeader } from 'vuetify'
 import type { LogQuery, PaginatedResponse } from '@/types/api'
 import {
   requestBrowserNotificationPermission,
   sendBrowserNotification,
 } from '@/utils/browserNotification'
 import { useLogAutoRefresh } from '@/composables/useLogAutoRefresh'
+
+export const commonLogHeaders: DataTableHeader[] = [
+  { title: '', key: 'data-table-expand', width: '40px', align: 'center' },
+  { title: 'ID', key: 'id', width: '70px', align: 'center', sortable: false },
+  {
+    title: '时间',
+    key: 'create_time',
+    width: '200px',
+    nowrap: true,
+    align: 'center',
+    sortable: false,
+  },
+  {
+    title: 'IP',
+    key: 'client_ip',
+    width: '180px',
+    maxWidth: '180px',
+    nowrap: true,
+    align: 'center',
+    sortable: false,
+  },
+  {
+    title: '位置',
+    key: 'location',
+    width: '200px',
+    maxWidth: '200px',
+    nowrap: true,
+    align: 'center',
+    sortable: false,
+  },
+]
 
 interface LogRecord {
   id: number

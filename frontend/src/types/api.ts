@@ -1,3 +1,5 @@
+export type Protocol = 'HTTP' | 'DNS'
+
 export interface ApiResponse<T> {
   code: number
   msg: string | null

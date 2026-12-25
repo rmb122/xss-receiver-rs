@@ -2,9 +2,8 @@ import { createRouter, createWebHashHistory } from 'vue-router'
 import { useUserStore } from '@/stores/user'
 import LoginView from '@/views/LoginView.vue'
 import HttpLogView from '@/views/HttpLogView.vue'
-import HttpRouteView from '@/views/HttpRouteView.vue'
+import RouteView from '@/views/RouteView.vue'
 import DnsLogView from '@/views/DnsLogView.vue'
-import DnsRouteView from '@/views/DnsRouteView.vue'
 import WebhookView from '@/views/WebhookView.vue'
 import FileView from '@/views/FileView.vue'
 import SystemLogView from '@/views/SystemLogView.vue'
@@ -29,7 +28,9 @@ const router = createRouter({
     {
       path: '/http-routes',
       name: 'httpRoutes',
-      component: HttpRouteView,
+      component: RouteView,
+      // Remount on protocol changes so forms and grouping preferences stay separate.
+      props: { protocol: 'HTTP', key: 'httpRoutes' },
     },
     {
       path: '/dns-log',
@@ -39,7 +40,8 @@ const router = createRouter({
     {
       path: '/dns-routes',
       name: 'dnsRoutes',
-      component: DnsRouteView,
+      component: RouteView,
+      props: { protocol: 'DNS', key: 'dnsRoutes' },
     },
     {
       path: '/webhooks',

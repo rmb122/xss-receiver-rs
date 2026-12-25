@@ -1,5 +1,6 @@
 import request from '@/utils/request'
-import type { Protocol, Webhook, WebhookDetail, WebhookHandler } from '@/types/webhook'
+import type { Protocol } from '@/types/api'
+import type { Webhook, WebhookDetail, WebhookHandler } from '@/types/webhook'
 
 export function getWebhooks() {
   return request.get<Webhook[]>('/webhook')

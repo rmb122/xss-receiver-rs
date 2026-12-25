@@ -161,179 +161,96 @@ impl Searcher {
 
 #[cfg(test)]
 mod tests {
-    use std::fs::File;
-    use std::io::{BufRead, BufReader, Write};
-    use std::path::PathBuf;
-    use std::str::FromStr;
+    use std::io::Write;
+    use tempfile::NamedTempFile;
 
     use super::*;
 
-    // Test ipv6 need after run command `git lfs pull`
-    const IPV4_XDB_PATH: &str = "../../../data/ip2region_v4.xdb";
-    const IPV4_CHECK_PATH: &str = "../../../data/ipv4_source.txt";
-    const IPV6_XDB_PATH: &str = "../../../data/ip2region_v6.xdb";
-    const IPV6_CHECK_PATH: &str = "../../../data/ipv6_source.txt";
-
-    struct TestXdb(PathBuf);
-
-    impl TestXdb {
-        fn new(bytes: &[u8]) -> Self {
-            let path = std::env::temp_dir().join(format!(
-                "xss-receiver-ip2region-{}-{}.xdb",
-                std::process::id(),
-                rand::random::<u64>()
-            ));
-            let mut file = std::fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(&path)
-                .unwrap();
-            file.write_all(bytes).unwrap();
-            Self(path)
+    fn test_database(version: IpVersion, prefix: [u8; 2]) -> NamedTempFile {
+        let data_offset = HEADER_INFO_LENGTH + VECTOR_INDEX_LENGTH;
+        let mut bytes = vec![0; data_offset];
+        let regions = ["first", "中国|广东省|深圳市|0|CN", "last"];
+        let mut offsets = Vec::new();
+        for region in regions {
+            offsets.push(bytes.len() as u32);
+            bytes.extend_from_slice(region.as_bytes());
         }
-    }
 
-    impl Drop for TestXdb {
-        fn drop(&mut self) {
-            std::fs::remove_file(&self.0).unwrap();
+        // Three segments under one prefix exercise both directions of the binary search.
+        let first = bytes.len() as u32;
+        for (i, region) in regions.iter().enumerate() {
+            for end in [0, 255] {
+                let mut address = vec![0; version.ip_bytes_len()];
+                address[..2].copy_from_slice(&prefix);
+                let len = address.len();
+                address[len - 2] = i as u8 + 1;
+                address[len - 1] = end;
+                if version == IpVersion::V4 {
+                    address.reverse();
+                }
+                bytes.extend(address);
+            }
+            bytes.extend((region.len() as u16).to_le_bytes());
+            bytes.extend(offsets[i].to_le_bytes());
         }
+        let last = (bytes.len() - version.segment_index_size()) as u32;
+        bytes[0..2].copy_from_slice(&3u16.to_le_bytes());
+        bytes[2..4].copy_from_slice(&1u16.to_le_bytes());
+        // Make an accidental IPv4 lookup at offset zero match the header as a segment.
+        bytes[4..8].copy_from_slice(&u32::MAX.to_le_bytes());
+        bytes[8..12].copy_from_slice(&first.to_le_bytes());
+        bytes[12..16].copy_from_slice(&last.to_le_bytes());
+        bytes[16..18].copy_from_slice(&(version as u16).to_le_bytes());
+        bytes[18..20].copy_from_slice(&4u16.to_le_bytes());
+        // A zero vector must not be dereferenced as an IPv6 segment in the header.
+        bytes[32..34].copy_from_slice(&1u16.to_le_bytes());
+        bytes[34..38].copy_from_slice(&u32::MAX.to_le_bytes());
+        for (key, start, end) in [(prefix, first, last), ([4, 1], 0, last), ([4, 2], first, 0)] {
+            let offset =
+                HEADER_INFO_LENGTH + VECTOR_INDEX_SIZE * usize::from(u16::from_be_bytes(key));
+            bytes[offset..offset + 4].copy_from_slice(&start.to_le_bytes());
+            bytes[offset + 4..offset + 8].copy_from_slice(&end.to_le_bytes());
+        }
+        let mut file = NamedTempFile::new().unwrap();
+        file.write_all(&bytes).unwrap();
+        file
     }
 
     #[test]
-    fn missing_vector_returns_empty_for_all_ip_versions_and_cache_policies() {
-        const REGION: &str = "中国|广东省|深圳市|0|CN";
-
-        for (start_ip, end_ip, matching_ip, missing_ip) in [
-            ("1.1.1.0", "1.1.1.255", "1.1.1.1", "1.0.0.1"),
-            ("2001:db8::100", "2001:db8::1ff", "2001:db8::123", "400::1"),
+    fn searches_ipv4_and_ipv6_segments_and_skips_missing_vectors() {
+        for (version, prefix, hits, missing) in [
+            (
+                IpVersion::V4,
+                [1, 1],
+                ["1.1.1.0", "1.1.2.42", "1.1.3.255"],
+                ["4.0.0.1", "4.1.0.1", "4.2.0.1"],
+            ),
+            (
+                IpVersion::V6,
+                [0x20, 1],
+                ["2001::100", "2001::22a", "2001::3ff"],
+                ["400::1", "401::1", "402::1"],
+            ),
         ] {
-            let start_ip: IpAddr = start_ip.parse().unwrap();
-            let end_ip: IpAddr = end_ip.parse().unwrap();
-            let missing_ip: IpAddr = missing_ip.parse().unwrap();
-            let data_offset = (HEADER_INFO_LENGTH + VECTOR_INDEX_LENGTH) as u32;
-            let index_offset = data_offset + REGION.len() as u32;
-
-            for (missing_start, missing_end) in [(0, 0), (0, index_offset), (index_offset, 0)] {
-                let mut bytes = vec![0; data_offset as usize];
-                bytes[0..2].copy_from_slice(&3u16.to_le_bytes());
-                bytes[2..4].copy_from_slice(&1u16.to_le_bytes());
-                bytes[4..8].copy_from_slice(&u32::MAX.to_le_bytes());
-                bytes[8..12].copy_from_slice(&index_offset.to_le_bytes());
-                bytes[12..16].copy_from_slice(&index_offset.to_le_bytes());
-                let version: u16 = if start_ip.is_ipv4() { 4 } else { 6 };
-                bytes[16..18].copy_from_slice(&version.to_le_bytes());
-                bytes[18..20].copy_from_slice(&4u16.to_le_bytes());
-                // Poison reserved header bytes: dereferencing a zero vector must
-                // not treat the header as an IPv6 segment with a data pointer.
-                bytes[32..34].copy_from_slice(&1u16.to_le_bytes());
-                bytes[34..38].copy_from_slice(&u32::MAX.to_le_bytes());
-
-                for (ip, first, last) in [
-                    (start_ip, index_offset, index_offset),
-                    (missing_ip, missing_start, missing_end),
-                ] {
-                    let prefix = match ip {
-                        IpAddr::V4(ip) => [ip.octets()[0], ip.octets()[1]],
-                        IpAddr::V6(ip) => [ip.octets()[0], ip.octets()[1]],
-                    };
-                    let offset = HEADER_INFO_LENGTH
-                        + VECTOR_INDEX_SIZE
-                            * (prefix[0] as usize * VECTOR_INDEX_COLS + prefix[1] as usize);
-                    bytes[offset..offset + 4].copy_from_slice(&first.to_le_bytes());
-                    bytes[offset + 4..offset + 8].copy_from_slice(&last.to_le_bytes());
-                }
-
-                bytes.extend_from_slice(REGION.as_bytes());
-                for ip in [start_ip, end_ip] {
-                    match ip {
-                        IpAddr::V4(ip) => bytes.extend(u32::from(ip).to_le_bytes()),
-                        IpAddr::V6(ip) => bytes.extend(ip.octets()),
-                    }
-                }
-                bytes.extend((REGION.len() as u16).to_le_bytes());
-                bytes.extend(data_offset.to_le_bytes());
-                let database = TestXdb::new(&bytes);
-
-                for policy in [
-                    CachePolicy::NoCache,
-                    CachePolicy::VectorIndex,
-                    CachePolicy::FullMemory,
-                ] {
-                    let searcher =
-                        Searcher::new(database.0.to_string_lossy().into_owned(), policy).unwrap();
-                    assert_eq!(searcher.search(matching_ip).unwrap(), REGION);
-                    assert_eq!(
-                        searcher.search(missing_ip.to_string().as_str()).unwrap(),
-                        "",
-                        "{missing_ip}, {policy:?}, vector=({missing_start}, {missing_end})"
-                    );
-                }
-            }
-        }
-    }
-
-    ///test all types find correct
-    #[test]
-    fn test_multi_type_ip() {
-        for cache_policy in [
-            CachePolicy::NoCache,
-            CachePolicy::FullMemory,
-            CachePolicy::VectorIndex,
-        ] {
-            let searcher = Searcher::new(IPV4_XDB_PATH.to_owned(), cache_policy).unwrap();
-            searcher.search("1.0.1.0").unwrap();
-            searcher.search("1.0.1.2").unwrap();
-            searcher.search(0u32).unwrap();
-
-            let searcher = Searcher::new(IPV6_XDB_PATH.to_owned(), cache_policy).unwrap();
-            searcher.search("2c0f:fff1::").unwrap();
-            searcher.search("2c0f:fff1::1").unwrap();
-            searcher.search(111u128).unwrap();
-        }
-    }
-
-    fn match_ip_correct(xdb_filepath: &str, check_path: &str, cache_policy: CachePolicy) {
-        let searcher = Searcher::new(xdb_filepath.to_owned(), cache_policy).unwrap();
-
-        let file = File::open(check_path).unwrap();
-        let reader = BufReader::new(file);
-
-        for line in reader.lines().take(10_000) {
-            let line = line.unwrap();
-
-            if !line.contains("|") {
-                continue;
-            }
-
-            let ip_test_line = line.splitn(3, "|").collect::<Vec<&str>>();
-            let start_ip = IpAddr::from_str(ip_test_line[0]).unwrap();
-            let end_ip = IpAddr::from_str(ip_test_line[1]).unwrap();
-            for _ in 0..3 {
-                let result = match (start_ip, end_ip) {
-                    (IpAddr::V4(start), IpAddr::V4(end)) => {
-                        let value = rand::random_range(u32::from(start)..u32::from(end) + 1);
-                        searcher.search(value).unwrap()
-                    }
-                    (IpAddr::V6(start), IpAddr::V6(end)) => {
-                        let value = rand::random_range(u128::from(start)..u128::from(end) + 1);
-                        searcher.search(value).unwrap()
-                    }
-                    _ => panic!("invalid ip address"),
+            let file = test_database(version, prefix);
+            for policy in [
+                CachePolicy::NoCache,
+                CachePolicy::VectorIndex,
+                CachePolicy::FullMemory,
+            ] {
+                let searcher =
+                    Searcher::new(file.path().to_str().unwrap().to_owned(), policy).unwrap();
+                assert_eq!(searcher.search(hits[0]).unwrap(), "first");
+                let middle = match hits[1].parse::<IpAddr>().unwrap() {
+                    IpAddr::V4(ip) => searcher.search(u32::from(ip)),
+                    IpAddr::V6(ip) => searcher.search(u128::from(ip)),
                 };
-                assert_eq!(result.as_str(), ip_test_line[2])
+                assert_eq!(middle.unwrap(), "中国|广东省|深圳市|0|CN");
+                assert_eq!(searcher.search(hits[2]).unwrap(), "last");
+                for ip in missing {
+                    assert_eq!(searcher.search(ip).unwrap(), "", "{ip}, {policy:?}");
+                }
             }
-        }
-    }
-
-    #[test]
-    fn test_match_ip_correct() {
-        for cache_policy in [
-            CachePolicy::NoCache,
-            CachePolicy::FullMemory,
-            CachePolicy::VectorIndex,
-        ] {
-            match_ip_correct(IPV4_XDB_PATH, IPV4_CHECK_PATH, cache_policy);
-            match_ip_correct(IPV6_XDB_PATH, IPV6_CHECK_PATH, cache_policy);
         }
     }
 }

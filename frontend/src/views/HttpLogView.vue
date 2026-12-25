@@ -175,23 +175,7 @@
                   </div>
                 </div>
 
-                <!-- 额外信息 -->
-                <div v-if="item.extra_info !== null && item.extra_info !== undefined" class="mb-3">
-                  <div class="text-subtitle-2 font-weight-bold mb-1">
-                    <v-icon size="small" class="mr-1">mdi-plus-circle</v-icon>
-                    额外信息
-                  </div>
-                  <JsonHighlight :data="item.extra_info" max-height="200px" />
-                </div>
-
-                <!-- 错误日志 -->
-                <div v-if="item.error_log" class="mb-3">
-                  <div class="text-subtitle-2 font-weight-bold mb-1">
-                    <v-icon size="small" color="error" class="mr-1">mdi-alert-circle</v-icon>
-                    错误日志
-                  </div>
-                  <pre class="json-block error-block">{{ item.error_log }}</pre>
-                </div>
+                <LogExtras :item="item" />
               </div>
             </td>
           </tr>
@@ -236,39 +220,13 @@ import { decodeBytes } from '@/utils/encoding'
 import { showSuccessToast, showErrorToast } from '@/utils/toast'
 import type { DataTableHeader } from 'vuetify'
 import { formatTime } from '@/utils/format'
-import { useLogTable } from '@/composables/useLogTable'
+import LogExtras from '@/components/LogExtras.vue'
+import { commonLogHeaders, useLogTable } from '@/composables/useLogTable'
 import LogFilterBar from '@/components/LogFilterBar.vue'
 import PageHeader from '@/components/PageHeader.vue'
 
 const headers: DataTableHeader[] = [
-  { title: '', key: 'data-table-expand', width: '40px', align: 'center' },
-  { title: 'ID', key: 'id', width: '70px', align: 'center', sortable: false },
-  {
-    title: '时间',
-    key: 'create_time',
-    width: '200px',
-    nowrap: true,
-    align: 'center',
-    sortable: false,
-  },
-  {
-    title: 'IP',
-    key: 'client_ip',
-    width: '180px',
-    maxWidth: '180px',
-    nowrap: true,
-    align: 'center',
-    sortable: false,
-  },
-  {
-    title: '位置',
-    key: 'location',
-    width: '200px',
-    maxWidth: '200px',
-    nowrap: true,
-    align: 'center',
-    sortable: false,
-  },
+  ...commonLogHeaders,
   {
     title: 'User-Agent',
     key: 'user_agent',
@@ -485,24 +443,6 @@ function downloadRawBody(log: HttpLog) {
 
 :deep(.v-data-table tbody tr:hover) {
   background-color: rgba(0, 0, 0, 0.04);
-}
-
-.json-block {
-  background-color: #f5f5f5;
-  border: 1px solid #e0e0e0;
-  border-radius: 4px;
-  padding: 12px;
-  font-size: 12px;
-  line-height: 1.5;
-  overflow-x: auto;
-  white-space: pre-wrap;
-  word-break: break-all;
-}
-
-.error-block {
-  background-color: #ffebee;
-  border-color: #ef9a9a;
-  color: #c62828;
 }
 
 .summary-cell {

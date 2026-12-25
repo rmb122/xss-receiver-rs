@@ -1,4 +1,5 @@
-export type Protocol = 'HTTP' | 'DNS'
+import type { Protocol } from '@/types/api'
+
 export type WebhookHandlerKind = 'STATIC' | 'SCRIPT'
 
 export interface Webhook {

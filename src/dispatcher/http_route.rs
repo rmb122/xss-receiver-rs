@@ -8,7 +8,10 @@ use axum::{
 use tokio::task;
 use tokio_util::io::ReaderStream;
 
-use crate::db;
+use crate::db::{
+    self,
+    route::{HandlerKind, PatternKind},
+};
 use crate::startup_config::Script;
 use crate::storage::{Storage, TempStorage, UserStorage};
 use crate::utils::parsed_request::ParsedRequest;
@@ -41,7 +44,7 @@ pub struct HttpRoute {
 
 impl HttpRoute {
     pub fn transform(
-        value: db::http_route::model::HttpRoute,
+        value: &db::http_route::model::NewHttpRoute,
         storage: &Storage,
         script: &Script,
         cache: ScriptCache,
@@ -51,17 +54,15 @@ impl HttpRoute {
         let filename = storage.user().absolute_path(&value.handler)?;
 
         let pattern = match value.pattern_kind {
-            db::http_route::model::PatternKind::PLAIN => {
+            PatternKind::PLAIN => {
                 format!("^{}$", regex::escape(&value.pattern))
             }
-            db::http_route::model::PatternKind::REGEX => value.pattern.clone(),
+            PatternKind::REGEX => value.pattern.clone(),
         };
 
         let handler: Box<dyn HttpRouteHandler> = match value.handler_kind {
-            db::http_route::model::HandlerKind::STATIC => {
-                Box::new(StaticHttpHandler::new(filename))
-            }
-            db::http_route::model::HandlerKind::SCRIPT => Box::new(ScriptHttpHandler::new(
+            HandlerKind::STATIC => Box::new(StaticHttpHandler::new(filename)),
+            HandlerKind::SCRIPT => Box::new(ScriptHttpHandler::new(
                 ScriptSource::File(filename),
                 script.execution_timeout(value.timeout),
                 storage.user().clone(),
@@ -69,7 +70,7 @@ impl HttpRoute {
                 cache,
                 http_client,
             )),
-            db::http_route::model::HandlerKind::NONE => Box::new(NoneHttpHandler::new()),
+            HandlerKind::NONE => Box::new(NoneHttpHandler::new()),
         };
 
         return Ok(HttpRoute {

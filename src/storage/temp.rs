@@ -203,11 +203,10 @@ mod tests {
 
     #[test]
     fn merges_and_cleanup_skip_only_the_files_in_use() -> Result<()> {
-        let dir = std::env::temp_dir().join(format!("temp-storage-{}", TempStorage::generate_id()));
-        fs::create_dir(&dir)?;
-        let storage = TempStorage::new(dir.clone());
+        let dir = tempfile::tempdir()?;
+        let storage = TempStorage::new(dir.path().to_owned());
         let chunks = [storage.save(b"first")?];
-        let target = dir.join("output");
+        let target = dir.path().join("output");
         let job = storage.reserve(&chunks, target.clone())?;
         File::open(&job.chunks[0])?.set_modified(std::time::UNIX_EPOCH)?;
 
@@ -223,31 +222,28 @@ mod tests {
         drop(job);
         storage.merge(&chunks, target.clone())?;
         assert_eq!(fs::read(target)?, b"first");
-        fs::remove_dir_all(dir)?;
         Ok(())
     }
 
     #[test]
     fn cleanup_reclaims_expired_files_and_abandoned_chunks_but_preserves_active_files() -> Result<()>
     {
-        let dir = std::env::temp_dir().join(format!("temp-storage-{}", TempStorage::generate_id()));
-        fs::create_dir(&dir)?;
-        let storage = TempStorage::new(dir.clone());
+        let dir = tempfile::tempdir()?;
+        let storage = TempStorage::new(dir.path().to_owned());
         let stale = storage.save(b"abandoned")?;
-        File::open(dir.join(&stale))?.set_modified(std::time::UNIX_EPOCH)?;
+        File::open(dir.path().join(&stale))?.set_modified(std::time::UNIX_EPOCH)?;
         let expired = storage.merge_temp(&[storage.save(b"old")?], TimeDelta::seconds(-1))?;
         let file = storage.merge_temp(
             &[storage.save(b"a")?, storage.save(b"b")?],
             TimeDelta::hours(1),
         )?;
 
-        let reopened = TempStorage::new(dir.clone());
+        let reopened = TempStorage::new(dir.path().to_owned());
         assert!(reopened.open(&expired.file_id).is_err());
         reopened.cleanup(TimeDelta::minutes(1))?;
-        assert!(!dir.join("files").join(expired.file_id).exists());
-        assert!(!dir.join(stale).exists());
+        assert!(!dir.path().join("files").join(expired.file_id).exists());
+        assert!(!dir.path().join(stale).exists());
         assert_eq!(io::read_to_string(reopened.open(&file.file_id)?)?, "ab");
-        fs::remove_dir_all(dir)?;
         Ok(())
     }
 }

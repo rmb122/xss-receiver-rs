@@ -319,19 +319,39 @@ mod tests {
         startup_config,
     };
 
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn client_pools_are_scoped_to_one_script_context() {
-        let app = Router::new().route("/", get(|| async { "ok" }));
+    async fn serve(app: Router) -> (std::net::SocketAddr, tokio::task::JoinHandle<()>) {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
         let server = tokio::spawn(async move {
             axum::serve(listener, app).await.unwrap();
         });
-        let client = ScriptHttpClient::new(&startup_config::ScriptHttp {
+        (address, server)
+    }
+
+    fn local_client() -> ScriptHttpClient {
+        ScriptHttpClient::new(&startup_config::ScriptHttp {
             allow_private_network: true,
             ..Default::default()
         })
-        .unwrap();
+        .unwrap()
+    }
+
+    async fn http_context(
+        client: ScriptHttpClient,
+    ) -> (rquickjs::AsyncRuntime, rquickjs::AsyncContext) {
+        let (runtime, context) = create_context().await;
+        context
+            .with(|ctx| register_http_client_to_context(&ctx, client))
+            .await
+            .unwrap();
+        (runtime, context)
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn client_pools_are_scoped_to_one_script_context() {
+        let app = Router::new().route("/", get(|| async { "ok" }));
+        let (address, server) = serve(app).await;
+        let client = local_client();
         tokio::task::spawn_blocking(move || {
             // Requests use separate runtimes, as they do in the dispatcher. Reusing a
             // pooled connection from the previous runtime would leave its I/O driver gone.
@@ -341,11 +361,7 @@ mod tests {
                     .build()
                     .unwrap();
                 runtime.block_on(async {
-                    let (_runtime, context) = create_context().await;
-                    context
-                        .with(|ctx| register_http_client_to_context(&ctx, client.clone()))
-                        .await
-                        .unwrap();
+                    let (_runtime, context) = http_context(client.clone()).await;
                     let source =
                         format!("export default (await http.get('http://{address}/')).text();");
                     assert_eq!(
@@ -360,7 +376,7 @@ mod tests {
         server.abort();
     }
 
-    #[tokio::test(flavor = "current_thread")]
+    #[tokio::test]
     async fn javascript_can_await_buffered_http_response() {
         let app = Router::new()
             .route(
@@ -392,24 +408,9 @@ mod tests {
                     "slow"
                 }),
             );
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let address = listener.local_addr().unwrap();
-        let server = tokio::spawn(async move {
-            axum::serve(listener, app).await.unwrap();
-        });
+        let (address, server) = serve(app).await;
 
-        let client = ScriptHttpClient::new(&startup_config::ScriptHttp {
-            allow_private_network: true,
-            timeout: 5_000,
-            max_response_size: 1024,
-            max_redirects: 2,
-        })
-        .unwrap();
-        let (_runtime, context) = create_context().await;
-        context
-            .with(|ctx| register_http_client_to_context(&ctx, client))
-            .await
-            .unwrap();
+        let (_runtime, context) = http_context(local_client()).await;
 
         let port = address.port();
         let source = format!(
@@ -486,7 +487,7 @@ mod tests {
         );
     }
 
-    #[tokio::test(flavor = "current_thread")]
+    #[tokio::test]
     async fn concurrent_slow_http_responses_do_not_busy_poll_the_script() {
         use std::{cell::Cell, future::Future, time::Duration};
 
@@ -497,21 +498,8 @@ mod tests {
                 "done"
             }),
         );
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let address = listener.local_addr().unwrap();
-        let server = tokio::spawn(async move {
-            axum::serve(listener, app).await.unwrap();
-        });
-        let client = ScriptHttpClient::new(&startup_config::ScriptHttp {
-            allow_private_network: true,
-            ..Default::default()
-        })
-        .unwrap();
-        let (_runtime, context) = create_context().await;
-        context
-            .with(|ctx| register_http_client_to_context(&ctx, client))
-            .await
-            .unwrap();
+        let (address, server) = serve(app).await;
+        let (_runtime, context) = http_context(local_client()).await;
         let source = format!(
             r#"
             const responses = await Promise.all([
@@ -543,27 +531,12 @@ mod tests {
         );
     }
 
-    #[tokio::test(flavor = "current_thread")]
+    #[tokio::test]
     async fn rejects_responses_larger_than_the_request_limit() {
         let app = Router::new().route("/large", get(|| async { "0123456789" }));
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let address = listener.local_addr().unwrap();
-        let server = tokio::spawn(async move {
-            axum::serve(listener, app).await.unwrap();
-        });
+        let (address, server) = serve(app).await;
 
-        let client = ScriptHttpClient::new(&startup_config::ScriptHttp {
-            allow_private_network: true,
-            timeout: 5_000,
-            max_response_size: 1024,
-            max_redirects: 2,
-        })
-        .unwrap();
-        let (_runtime, context) = create_context().await;
-        context
-            .with(|ctx| register_http_client_to_context(&ctx, client))
-            .await
-            .unwrap();
+        let (_runtime, context) = http_context(local_client()).await;
 
         let source = format!(
             r#"
@@ -577,7 +550,7 @@ mod tests {
         assert!(error.to_string().contains("limit of 5 bytes"));
     }
 
-    #[tokio::test(flavor = "current_thread")]
+    #[tokio::test]
     async fn request_limits_cannot_exceed_server_configuration() {
         let client = ScriptHttpClient::new(&startup_config::ScriptHttp {
             allow_private_network: true,
@@ -586,11 +559,7 @@ mod tests {
             max_redirects: 2,
         })
         .unwrap();
-        let (_runtime, context) = create_context().await;
-        context
-            .with(|ctx| register_http_client_to_context(&ctx, client))
-            .await
-            .unwrap();
+        let (_runtime, context) = http_context(client).await;
 
         let error = evaluate_module(
             r#"
@@ -605,28 +574,19 @@ mod tests {
         assert!(error.to_string().contains("timeout must not exceed 500"));
     }
 
-    #[tokio::test(flavor = "current_thread")]
+    #[tokio::test]
     async fn blocks_private_dns_results_by_default() {
+        // A closed port would also produce an error if the resolver allowed loopback.
+        let (address, server) = serve(Router::new().route("/", get(|| async { "ok" }))).await;
         let client = ScriptHttpClient::new(&startup_config::ScriptHttp::default()).unwrap();
-        let (_runtime, context) = create_context().await;
-        context
-            .with(|ctx| register_http_client_to_context(&ctx, client))
-            .await
-            .unwrap();
-
-        let result = evaluate_module(
-            r#"
-                await http.get("http://localhost:1/");
-                export default null;
-            "#,
-            &context,
-        )
-        .await;
-
+        let (_runtime, context) = http_context(client).await;
+        let source = format!("await http.get('http://localhost:{}/');", address.port());
+        let result = evaluate_module(&source, &context).await;
+        server.abort();
         assert!(result.is_err());
     }
 
-    #[tokio::test(flavor = "current_thread")]
+    #[tokio::test]
     async fn unawaited_http_callbacks_finish_before_export_serialization() {
         let app = Router::new().route(
             "/",
@@ -635,21 +595,8 @@ mod tests {
                 "done"
             }),
         );
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let address = listener.local_addr().unwrap();
-        let server = tokio::spawn(async move {
-            axum::serve(listener, app).await.unwrap();
-        });
-        let client = ScriptHttpClient::new(&startup_config::ScriptHttp {
-            allow_private_network: true,
-            ..Default::default()
-        })
-        .unwrap();
-        let (_runtime, context) = create_context().await;
-        context
-            .with(|ctx| register_http_client_to_context(&ctx, client))
-            .await
-            .unwrap();
+        let (address, server) = serve(app).await;
+        let (_runtime, context) = http_context(local_client()).await;
         let source = format!(
             r#"
                 const result = {{ value: "pending" }};

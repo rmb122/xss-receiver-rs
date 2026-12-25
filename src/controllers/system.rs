@@ -3,9 +3,14 @@ use axum::{
     http::header,
     response::IntoResponse,
 };
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
-use super::{AppError, Context, auth::AuthenticatedUser, user::check_admin};
+use super::{
+    AppError, Context,
+    auth::AuthenticatedUser,
+    log_query::{LogPage, PaginatedRequest, validate_pagination},
+    user::check_admin,
+};
 use crate::{
     db::system_log::{helper::get_system_logs_paginated, model::SystemLog},
     utils::response::Response,
@@ -43,58 +48,27 @@ pub async fn get_meta(
     })
 }
 
-#[derive(Serialize, Deserialize, utoipa::ToSchema)]
-pub struct PaginatedSystemLogResponse {
-    pub data: Vec<SystemLog>,
-    pub total: i64,
-    pub page: i64,
-    pub page_size: i64,
-}
-
-#[derive(Deserialize, utoipa::ToSchema, utoipa::IntoParams)]
-pub struct PaginatedRequest {
-    #[serde(default = "default_page")]
-    pub page: i64,
-    #[serde(default = "default_page_size")]
-    pub page_size: i64,
-}
-
-fn default_page() -> i64 {
-    1
-}
-
-fn default_page_size() -> i64 {
-    20
-}
-
 /// List system logs.
-#[utoipa::path(get, path = "/logs", params(PaginatedRequest), responses((status = OK, body = Response<PaginatedSystemLogResponse>)))]
+#[utoipa::path(get, path = "/logs", params(PaginatedRequest), responses((status = OK, body = Response<LogPage<SystemLog>>)))]
 pub async fn get_system_logs(
     State(ctx): State<Context>,
     AuthenticatedUser { user, .. }: AuthenticatedUser,
     Query(request): Query<PaginatedRequest>,
-) -> Result<Response<PaginatedSystemLogResponse>, AppError> {
+) -> Result<Response<LogPage<SystemLog>>, AppError> {
     check_admin(&user)?;
 
-    if request.page < 1 {
-        return Err(anyhow::anyhow!("page must be greater than 0").into());
-    }
-    if request.page_size < 1 || request.page_size > 500 {
-        return Err(anyhow::anyhow!("page_size must be between 1 and 500").into());
-    }
+    validate_pagination(request.page, request.page_size)?;
 
     let mut conn = ctx.db_conn().await?;
     let (logs, total) =
         get_system_logs_paginated(&mut conn, request.page, request.page_size).await?;
 
-    Ok(
-        Response::<PaginatedSystemLogResponse>::ok().payload(PaginatedSystemLogResponse {
-            data: logs,
-            total,
-            page: request.page,
-            page_size: request.page_size,
-        }),
-    )
+    Ok(Response::ok().payload(LogPage {
+        data: logs,
+        total,
+        page: request.page,
+        page_size: request.page_size,
+    }))
 }
 
 /// Download the bundled Agent Skill.
@@ -114,4 +88,25 @@ pub async fn download_skill(_user: AuthenticatedUser) -> impl IntoResponse {
         ],
         SKILL_ARCHIVE,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::controllers::{
+        get_app_router,
+        test_support::{get_json, jwt, with_database},
+    };
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    #[ignore = "requires PostgreSQL via TEST_DATABASE_URL"]
+    async fn system_logs_reject_an_overflowing_offset() -> anyhow::Result<()> {
+        with_database(async |ctx| {
+            let token = jwt(&ctx, 1, "admin")?;
+            let path = format!("/system/logs?page={}&page_size=2", i64::MAX);
+            let result = get_json(&get_app_router(ctx), &path, &token).await?;
+            anyhow::ensure!(result["msg"] == "page is too large");
+            Ok(())
+        })
+        .await
+    }
 }

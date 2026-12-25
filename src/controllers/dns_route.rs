@@ -1,36 +1,15 @@
-use std::sync::{Arc, RwLock};
-
 use axum::{Json, extract::State};
-use chrono::Utc;
-use diesel_async::AsyncPgConnection;
 use serde::Deserialize;
 
-use crate::controllers::auth::AuthenticatedUser;
-use crate::db::dns_route::{
-    helper::{
-        create_dns_route as db_create_dns_route, delete_dns_route as db_delete_dns_route,
-        find_dns_route_by_id, get_all_dns_routes, get_all_dns_routes_except,
-        update_dns_route as db_update_dns_route,
+use super::{AppError, Context, auth::AuthenticatedUser, route::RouteInput};
+use crate::{
+    db::dns_route::{
+        helper,
+        model::{DnsRoute, NewDnsRoute},
     },
-    model::{DnsRoute, HandlerKind, NewDnsRoute, PatternKind},
+    dispatcher::{self, DnsDispatcher},
+    utils::response::Response,
 };
-use crate::dispatcher::{self, DnsDispatcher};
-use crate::{Context, controllers::AppError, utils::response::Response};
-
-#[derive(Deserialize, utoipa::ToSchema)]
-pub struct CreateDnsRouteRequest {
-    pattern_kind: PatternKind,
-    pattern: String,
-    priority: i32,
-    /// Script timeout in milliseconds. Omit for the server default.
-    #[schema(minimum = 1)]
-    timeout: Option<i32>,
-    catalog: String,
-    handler_kind: HandlerKind,
-    handler: String,
-    write_log: bool,
-    comment: String,
-}
 
 #[derive(Deserialize, utoipa::ToSchema)]
 pub struct DeleteDnsRouteRequest {
@@ -40,71 +19,25 @@ pub struct DeleteDnsRouteRequest {
 #[derive(Deserialize, utoipa::ToSchema)]
 pub struct UpdateDnsRouteRequest {
     route_id: i32,
-    pattern_kind: PatternKind,
-    pattern: String,
-    priority: i32,
-    /// Script timeout in milliseconds. Omit for the server default.
-    #[schema(minimum = 1)]
-    timeout: Option<i32>,
-    catalog: String,
-    handler_kind: HandlerKind,
-    handler: String,
-    write_log: bool,
-    comment: String,
+    #[serde(flatten)]
+    route: RouteInput,
 }
 
-pub enum ModifyKind {
-    NEW,
-    REPLACE,
-    DELETE,
-}
-
-pub struct ModifyRequest {
-    kind: ModifyKind,
-    route_id: i32,
-    route: Option<NewDnsRoute>,
-}
-
-pub async fn compile_dns_routes(
-    conn: &mut AsyncPgConnection,
+async fn compile_routes(
+    conn: &mut diesel_async::AsyncPgConnection,
     ctx: &Context,
-    modify: ModifyRequest,
+    id: Option<i32>,
+    replacement: Option<&NewDnsRoute>,
 ) -> anyhow::Result<DnsDispatcher> {
-    let mut routes = match modify.kind {
-        ModifyKind::NEW => get_all_dns_routes(conn).await?,
-        ModifyKind::REPLACE | ModifyKind::DELETE => {
-            find_dns_route_by_id(conn, modify.route_id).await?;
-            get_all_dns_routes_except(conn, modify.route_id).await?
-        }
-    };
-
-    let routes = match modify.kind {
-        ModifyKind::DELETE => routes,
-        ModifyKind::NEW | ModifyKind::REPLACE => {
-            let new_route = modify
-                .route
-                .ok_or_else(|| anyhow::anyhow!("dns route must provide while new or replace"))?;
-
-            routes.push(DnsRoute {
-                id: modify.route_id,
-                pattern_kind: new_route.pattern_kind,
-                pattern: new_route.pattern.clone(),
-                priority: new_route.priority,
-                timeout: new_route.timeout,
-                catalog: new_route.catalog.clone(),
-                handler_kind: new_route.handler_kind,
-                handler: new_route.handler.clone(),
-                write_log: new_route.write_log,
-                comment: new_route.comment.clone(),
-                create_time: Utc::now(),
-            });
-            routes
-        }
-    };
-
+    let routes = helper::get_all_dns_routes(conn).await?;
+    // Preserve priority tie-breaking: keep stored rows in ID order and append the change.
+    let fields = routes
+        .iter()
+        .filter(|row| Some(row.id) != id)
+        .map(|row| &row.fields)
+        .chain(replacement);
     DnsDispatcher::new(
-        routes
-            .into_iter()
+        fields
             .map(|route| {
                 dispatcher::DnsRoute::transform(
                     route,
@@ -119,9 +52,32 @@ pub async fn compile_dns_routes(
     .map_err(|err| anyhow::anyhow!("compile new dns dispatcher failed: {:?}", err))
 }
 
-pub fn install_dns_dispatcher(holder: &Arc<RwLock<DnsDispatcher>>, new: DnsDispatcher) {
-    let mut guard = holder.write().expect("lock poisoned");
-    *guard = new;
+async fn save_route(
+    ctx: &Context,
+    id: Option<i32>,
+    input: RouteInput,
+) -> Result<Response<DnsRoute>, AppError> {
+    let route = NewDnsRoute {
+        pattern_kind: input.pattern_kind,
+        pattern: input.pattern,
+        priority: input.priority,
+        timeout: ctx.config.script.timeout_for_storage(input.timeout)?,
+        catalog: input.catalog,
+        handler_kind: input.handler_kind,
+        handler: input.handler,
+        write_log: input.write_log,
+        comment: input.comment,
+    };
+
+    let _guard = ctx.dns_route_update_lock.lock().await;
+    let mut conn = ctx.db_conn().await?;
+    let dispatcher = compile_routes(&mut conn, ctx, id, Some(&route)).await?;
+    let saved = match id {
+        Some(id) => helper::update_dns_route(&mut conn, id, &route).await?,
+        None => helper::create_dns_route(&mut conn, &route).await?,
+    };
+    *ctx.dns_dispatcher.write().expect("lock poisoned") = dispatcher;
+    Ok(Response::ok().payload(saved))
 }
 
 /// 创建 DNS 路由
@@ -129,77 +85,9 @@ pub fn install_dns_dispatcher(holder: &Arc<RwLock<DnsDispatcher>>, new: DnsDispa
 pub async fn create_dns_route(
     State(ctx): State<Context>,
     _user: AuthenticatedUser,
-    Json(request): Json<CreateDnsRouteRequest>,
+    Json(request): Json<RouteInput>,
 ) -> Result<Response<DnsRoute>, AppError> {
-    let new_route = NewDnsRoute {
-        pattern_kind: request.pattern_kind,
-        pattern: request.pattern,
-        priority: request.priority,
-        timeout: ctx.config.script.timeout_for_storage(request.timeout)?,
-        catalog: request.catalog,
-        handler_kind: request.handler_kind,
-        handler: request.handler,
-        write_log: request.write_log,
-        comment: request.comment,
-    };
-
-    let _update_guard = ctx.dns_route_update_lock.lock().await;
-    let mut conn = ctx.db_conn().await?;
-    let new_dispatcher = compile_dns_routes(
-        &mut conn,
-        &ctx,
-        ModifyRequest {
-            kind: ModifyKind::NEW,
-            route_id: 0,
-            route: Some(new_route.clone()),
-        },
-    )
-    .await?;
-    let route = db_create_dns_route(&mut conn, &new_route).await?;
-    install_dns_dispatcher(&ctx.dns_dispatcher, new_dispatcher);
-
-    Ok(Response::<DnsRoute>::ok().payload(route))
-}
-
-/// 删除 DNS 路由
-#[utoipa::path(delete, path = "/", responses((status = OK, body = Response<bool>)))]
-pub async fn delete_dns_route(
-    State(ctx): State<Context>,
-    _user: AuthenticatedUser,
-    Json(request): Json<DeleteDnsRouteRequest>,
-) -> Result<Response<bool>, AppError> {
-    let _update_guard = ctx.dns_route_update_lock.lock().await;
-    let mut conn = ctx.db_conn().await?;
-    let new_dispatcher = compile_dns_routes(
-        &mut conn,
-        &ctx,
-        ModifyRequest {
-            kind: ModifyKind::DELETE,
-            route_id: request.route_id,
-            route: None,
-        },
-    )
-    .await?;
-    let deleted = db_delete_dns_route(&mut conn, request.route_id).await?;
-    install_dns_dispatcher(&ctx.dns_dispatcher, new_dispatcher);
-
-    if deleted {
-        Ok(Response::<bool>::ok().payload(true))
-    } else {
-        Err(anyhow::anyhow!("dns route not found").into())
-    }
-}
-
-/// 获取 DNS 路由列表
-#[utoipa::path(get, path = "/", responses((status = OK, body = Response<Vec<DnsRoute>>)))]
-pub async fn get_dns_routes(
-    State(ctx): State<Context>,
-    _user: AuthenticatedUser,
-) -> Result<Response<Vec<DnsRoute>>, AppError> {
-    let mut conn = ctx.db_conn().await?;
-    let routes = get_all_dns_routes(&mut conn).await?;
-
-    Ok(Response::<Vec<DnsRoute>>::ok().payload(routes))
+    save_route(&ctx, None, request).await
 }
 
 /// 更新 DNS 路由
@@ -209,32 +97,31 @@ pub async fn update_dns_route(
     _user: AuthenticatedUser,
     Json(request): Json<UpdateDnsRouteRequest>,
 ) -> Result<Response<DnsRoute>, AppError> {
-    let updated_route = NewDnsRoute {
-        pattern_kind: request.pattern_kind,
-        pattern: request.pattern,
-        priority: request.priority,
-        timeout: ctx.config.script.timeout_for_storage(request.timeout)?,
-        catalog: request.catalog,
-        handler_kind: request.handler_kind,
-        handler: request.handler,
-        write_log: request.write_log,
-        comment: request.comment,
-    };
+    save_route(&ctx, Some(request.route_id), request.route).await
+}
 
-    let _update_guard = ctx.dns_route_update_lock.lock().await;
+/// 删除 DNS 路由
+#[utoipa::path(delete, path = "/", responses((status = OK, body = Response<bool>)))]
+pub async fn delete_dns_route(
+    State(ctx): State<Context>,
+    _user: AuthenticatedUser,
+    Json(request): Json<DeleteDnsRouteRequest>,
+) -> Result<Response<bool>, AppError> {
+    let _guard = ctx.dns_route_update_lock.lock().await;
     let mut conn = ctx.db_conn().await?;
-    let new_dispatcher = compile_dns_routes(
-        &mut conn,
-        &ctx,
-        ModifyRequest {
-            kind: ModifyKind::REPLACE,
-            route_id: request.route_id,
-            route: Some(updated_route.clone()),
-        },
-    )
-    .await?;
-    let route = db_update_dns_route(&mut conn, request.route_id, &updated_route).await?;
-    install_dns_dispatcher(&ctx.dns_dispatcher, new_dispatcher);
+    let id = request.route_id;
+    let dispatcher = compile_routes(&mut conn, &ctx, Some(id), None).await?;
+    helper::delete_dns_route(&mut conn, id).await?;
+    *ctx.dns_dispatcher.write().expect("lock poisoned") = dispatcher;
+    Ok(Response::ok().payload(true))
+}
 
-    Ok(Response::<DnsRoute>::ok().payload(route))
+/// 获取 DNS 路由列表
+#[utoipa::path(get, path = "/", responses((status = OK, body = Response<Vec<DnsRoute>>)))]
+pub async fn get_dns_routes(
+    State(ctx): State<Context>,
+    _user: AuthenticatedUser,
+) -> Result<Response<Vec<DnsRoute>>, AppError> {
+    let mut conn = ctx.db_conn().await?;
+    Ok(Response::ok().payload(helper::get_all_dns_routes(&mut conn).await?))
 }

@@ -126,7 +126,7 @@ mod tests {
 
     use super::super::{create_context, evaluate_module_from_path};
 
-    #[tokio::test(flavor = "current_thread")]
+    #[tokio::test]
     async fn timed_out_runtime_releases_pending_native_future_captures() {
         struct Capture(Arc<AtomicBool>);
 

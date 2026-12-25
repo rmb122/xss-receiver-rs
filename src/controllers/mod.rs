@@ -36,6 +36,7 @@ mod http_log;
 mod http_route;
 mod index;
 mod log_query;
+mod route;
 mod system;
 #[cfg(test)]
 mod test_support;
@@ -110,7 +111,7 @@ impl Context {
                     .into_iter()
                     .map(|x| {
                         HttpRoute::transform(
-                            x,
+                            &x.fields,
                             &storage,
                             &config.script,
                             script_cache.clone(),
@@ -125,7 +126,7 @@ impl Context {
                     .into_iter()
                     .map(|x| {
                         DnsRoute::transform(
-                            x,
+                            &x.fields,
                             &storage,
                             &config.script,
                             script_cache.clone(),
@@ -306,23 +307,17 @@ where
 #[cfg(test)]
 mod router_tests {
     use axum::{
-        Json,
         body::Body,
-        extract::State,
         http::{Request, header},
     };
-    use diesel_async::{AsyncConnection, AsyncPgConnection, SimpleAsyncConnection};
-    use futures::future::join_all;
+    use diesel_async::SimpleAsyncConnection;
     use serde_json::{Value, json};
     use tower::ServiceExt;
 
     use super::{
-        Context,
-        auth::{AuthenticatedUser, LoggedUser},
-        dns_route, get_app_router, http_route,
-        test_support::with_database,
+        Context, get_app_router,
+        test_support::{call, jwt, request, with_database},
     };
-    use crate::db;
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     #[ignore = "requires PostgreSQL via TEST_DATABASE_URL"]
@@ -342,154 +337,68 @@ mod router_tests {
         .await
     }
 
-    #[derive(Clone, Copy, Debug)]
-    enum Protocol {
-        Http,
-        Dns,
-    }
-
-    async fn mutate(
-        ctx: &Context,
-        protocol: Protocol,
-        method: &str,
-        body: Value,
-    ) -> anyhow::Result<Value> {
-        macro_rules! call {
-            ($handler:path) => {
-                serde_json::to_value(
-                    $handler(
-                        State(ctx.clone()),
-                        AuthenticatedUser {
-                            user: LoggedUser {
-                                id: 1,
-                                username: "route-test".into(),
-                            },
-                            is_api_token: false,
-                        },
-                        Json(serde_json::from_value(body)?),
-                    )
-                    .await
-                    .map_err(|error| error.0)?,
-                )?
-            };
-        }
-
-        let response = match (protocol, method) {
-            (Protocol::Http, "create") => call!(http_route::create_http_route),
-            (Protocol::Http, "update") => call!(http_route::update_http_route),
-            (Protocol::Http, "delete") => call!(http_route::delete_http_route),
-            (Protocol::Dns, "create") => call!(dns_route::create_dns_route),
-            (Protocol::Dns, "update") => call!(dns_route::update_dns_route),
-            (Protocol::Dns, "delete") => call!(dns_route::delete_dns_route),
-            _ => anyhow::bail!("unsupported test mutation"),
-        };
-        Ok(response["payload"].clone())
-    }
-
-    fn route_body(pattern: &str, priority: i32, id: i32) -> Value {
+    fn route_body(pattern: &str, priority: i32) -> Value {
         json!({
-            "pattern_kind": "PLAIN",
-            "pattern": pattern,
-            "priority": priority,
-            "timeout": 100,
-            "catalog": "",
-            "handler_kind": "NONE",
-            "handler": "",
-            "write_log": false,
-            "comment": "",
-            "http_route_id": id,
-            "route_id": id,
+            "pattern_kind": "PLAIN", "pattern": pattern, "priority": priority, "timeout": 100,
+            "catalog": "", "handler_kind": "NONE", "handler": "", "write_log": false, "comment": "",
         })
-    }
-
-    async fn verify_dispatcher(
-        ctx: &Context,
-        protocol: Protocol,
-        candidates: &[String],
-    ) -> anyhow::Result<()> {
-        let mut conn = ctx.db_conn().await?;
-        let routes: Vec<(String, i32)> = match protocol {
-            Protocol::Http => db::http_route::helper::get_all_http_routes(&mut conn)
-                .await?
-                .into_iter()
-                .map(|route| (route.pattern, route.priority))
-                .collect(),
-            Protocol::Dns => db::dns_route::helper::get_all_dns_routes(&mut conn)
-                .await?
-                .into_iter()
-                .map(|route| (route.pattern, route.priority))
-                .collect(),
-        };
-        drop(conn);
-        anyhow::ensure!(routes.len() == 4, "unexpected database route count");
-        for candidate in candidates {
-            let expected = routes
-                .iter()
-                .find(|(pattern, _)| pattern == candidate)
-                .map(|(_, priority)| *priority);
-            let actual = match protocol {
-                Protocol::Http => ctx
-                    .http_dispatcher
-                    .read()
-                    .expect("lock poisoned")
-                    .dispatch_key(candidate)
-                    .map(|route| route.priority),
-                Protocol::Dns => ctx
-                    .dns_dispatcher
-                    .read()
-                    .expect("lock poisoned")
-                    .dispatch_key(candidate)
-                    .map(|route| route.priority),
-            };
-            anyhow::ensure!(
-                actual == expected,
-                "{protocol:?} dispatcher differs from database for {candidate}: {actual:?} != {expected:?}"
-            );
-        }
-        Ok(())
     }
 
     async fn exercise_concurrent_mutations(
         ctx: &Context,
-        protocol: Protocol,
+        path: &str,
+        id_key: &str,
+        dispatch: impl Fn(&str) -> Option<i32>,
     ) -> anyhow::Result<()> {
-        let mut candidates = (0..4)
-            .map(|index| format!("route{index}.example"))
-            .collect::<Vec<_>>();
-        let created = join_all(
-            candidates
-                .iter()
-                .map(|pattern| mutate(ctx, protocol, "create", route_body(pattern, 0, 0))),
-        )
-        .await
-        .into_iter()
-        .collect::<anyhow::Result<Vec<_>>>()?;
-        verify_dispatcher(ctx, protocol, &candidates).await?;
+        let app = get_app_router(ctx.clone());
+        let token = jwt(ctx, 1, "admin")?;
+        let send = async |method: &str, body: Value| -> anyhow::Result<Value> {
+            let mut result = call(&app, request(method, path, &token, body)).await?;
+            anyhow::ensure!(result["code"] == 200, "{method} {path}: {result}");
+            Ok(result["payload"].take())
+        };
 
-        let mut mutations = Vec::new();
-        for (index, route) in created.iter().enumerate() {
-            let id = route["id"].as_i64().unwrap() as i32;
-            if index % 2 == 0 {
-                let pattern = format!("updated{index}.example");
-                mutations.push(("update", route_body(&pattern, 10, id)));
-                candidates.push(pattern);
-            } else {
-                mutations.push(("delete", route_body("", 0, id)));
-                let pattern = format!("new{index}.example");
-                mutations.push(("create", route_body(&pattern, 20, 0)));
-                candidates.push(pattern);
-            }
+        let (first, second) = tokio::try_join!(
+            send("POST", route_body("first.example", 1)),
+            send("POST", route_body("second.example", 2)),
+        )?;
+        anyhow::ensure!(dispatch("first.example") == Some(1));
+        anyhow::ensure!(dispatch("second.example") == Some(2));
+
+        let mut replacement = route_body("updated.example", 3);
+        replacement[id_key] = first["id"].clone();
+        tokio::try_join!(
+            send("PATCH", replacement),
+            send("DELETE", json!({(id_key): second["id"]})),
+            send("POST", route_body("new.example", 4)),
+        )?;
+
+        let mut invalid = route_body("[", 5);
+        invalid["pattern_kind"] = json!("REGEX");
+        invalid[id_key] = first["id"].clone();
+        let result = call(&app, request("PATCH", path, &token, invalid)).await?;
+        anyhow::ensure!(result["code"] == 500);
+
+        let routes = send("GET", Value::Null).await?;
+        let routes = routes
+            .as_array()
+            .ok_or_else(|| anyhow::anyhow!("GET {path} did not return an array"))?;
+        anyhow::ensure!(routes.len() == 2);
+        anyhow::ensure!(
+            dispatch("first.example").is_none() && dispatch("second.example").is_none()
+        );
+        for (pattern, priority) in [("updated.example", 3), ("new.example", 4)] {
+            anyhow::ensure!(
+                routes
+                    .iter()
+                    .any(|row| row["pattern"] == pattern && row["priority"] == priority)
+            );
+            anyhow::ensure!(
+                dispatch(pattern) == Some(priority),
+                "{path} dispatcher differs from database for {pattern}"
+            );
         }
-        for result in join_all(
-            mutations
-                .into_iter()
-                .map(|(method, body)| mutate(ctx, protocol, method, body)),
-        )
-        .await
-        {
-            result?;
-        }
-        verify_dispatcher(ctx, protocol, &candidates).await
+        Ok(())
     }
 
     // Run with TEST_DATABASE_URL=postgres://... cargo test concurrent_route_updates -- --ignored
@@ -497,25 +406,9 @@ mod router_tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     #[ignore = "requires PostgreSQL via TEST_DATABASE_URL"]
     async fn concurrent_route_updates_keep_dispatchers_in_sync() -> anyhow::Result<()> {
-        let database_url = std::env::var("TEST_DATABASE_URL")?;
-        let schema = format!(
-            "route_updates_{}",
-            hex::encode(crate::utils::random::get_random_bytes(8))
-        );
-        let storage_path = std::env::temp_dir().join(&schema);
-        let mut admin = AsyncPgConnection::establish(&database_url).await?;
-        admin
-            .batch_execute(&format!("CREATE SCHEMA {schema}"))
-            .await?;
-
-        let result: anyhow::Result<()> = async {
-            let mut url = url::Url::parse(&database_url)?;
-            url.query_pairs_mut()
-                .append_pair("options", &format!("-csearch_path={schema}"));
-            let pool = db::establish_db_connection(url.as_str()).await?;
-            db::run_migrations(&pool).await?;
+        with_database(async |ctx| {
             {
-                let mut conn = pool.get().await?;
+                let mut conn = ctx.db_conn().await?;
                 // Delay writes so unprotected handlers read overlapping old snapshots reliably.
                 conn.batch_execute(
                     "CREATE FUNCTION delay_route_write() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -531,30 +424,24 @@ mod router_tests {
                 )
                 .await?;
             }
-            let mut config =
-                crate::startup_config::parse(include_str!("../../config_example.toml"))?;
-            config.system.storage_path = storage_path.to_string_lossy().into_owned();
-            config.ip2region.ipv4_db.clear();
-            config.ip2region.ipv6_db.clear();
-            let ctx = Context::new(&config, pool).await?;
-            let (http, dns) = tokio::join!(
-                exercise_concurrent_mutations(&ctx, Protocol::Http),
-                exercise_concurrent_mutations(&ctx, Protocol::Dns),
-            );
-            anyhow::ensure!(
-                http.is_ok() && dns.is_ok(),
-                "HTTP mutations: {http:?}; DNS mutations: {dns:?}"
-            );
+            tokio::try_join!(
+                exercise_concurrent_mutations(&ctx, "/http_route", "http_route_id", |pattern| {
+                    ctx.http_dispatcher
+                        .read()
+                        .unwrap()
+                        .dispatch_key(pattern)
+                        .map(|route| route.priority)
+                }),
+                exercise_concurrent_mutations(&ctx, "/dns_route", "route_id", |pattern| {
+                    ctx.dns_dispatcher
+                        .read()
+                        .unwrap()
+                        .dispatch_key(pattern)
+                        .map(|route| route.priority)
+                }),
+            )?;
             Ok(())
-        }
-        .await;
-
-        admin
-            .batch_execute(&format!("DROP SCHEMA {schema} CASCADE"))
-            .await?;
-        if storage_path.exists() {
-            std::fs::remove_dir_all(storage_path)?;
-        }
-        result
+        })
+        .await
     }
 }

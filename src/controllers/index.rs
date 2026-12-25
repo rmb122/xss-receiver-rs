@@ -253,10 +253,7 @@ pub async fn index(
 
 #[cfg(test)]
 mod tests {
-    use std::{
-        fs,
-        sync::{Arc, RwLock},
-    };
+    use std::sync::{Arc, RwLock};
 
     use axum::http::StatusCode;
     use diesel_async::pooled_connection::AsyncDieselConnectionManager;
@@ -265,18 +262,17 @@ mod tests {
 
     use super::*;
     use crate::{
-        db::http_route::model::{HandlerKind, PatternKind},
+        db::route::{HandlerKind, PatternKind},
         dispatcher::{DnsDispatcher, HttpDispatcher, ScriptCache, ScriptHttpClient},
         utils::{ip2region::CachePolicy, jwt::JwtManager},
     };
 
     #[tokio::test]
     async fn script_can_remove_default_allow_headers() {
-        let root =
-            std::env::temp_dir().join(format!("xss-response-headers-{}", rand::random::<u64>()));
+        let root = tempfile::tempdir().unwrap();
         let mut config =
             crate::startup_config::parse(include_str!("../../config_example.toml")).unwrap();
-        config.system.storage_path = root.to_str().unwrap().to_owned();
+        config.system.storage_path = root.path().to_str().unwrap().to_owned();
         let storage = Storage::new(&config.system.storage_path).unwrap();
         storage
             .user()
@@ -288,8 +284,7 @@ mod tests {
         let cache = ScriptCache::new(&config.script.cache);
         let http_client = ScriptHttpClient::new(&config.script.http).unwrap();
         let route = HttpRoute::transform(
-            crate::db::http_route::model::HttpRoute {
-                id: 0,
+            &crate::db::http_route::model::NewHttpRoute {
                 pattern_kind: PatternKind::PLAIN,
                 pattern: "/script".to_owned(),
                 priority: 0,
@@ -299,7 +294,6 @@ mod tests {
                 handler: "handler.hjs".to_owned(),
                 write_log: false,
                 comment: String::new(),
-                create_time: chrono::Utc::now(),
             },
             &storage,
             &config.script,
@@ -337,7 +331,6 @@ mod tests {
                 .unwrap(),
         )
         .await;
-        fs::remove_dir_all(root).unwrap();
 
         assert_eq!(response.status(), StatusCode::OK);
         assert!(

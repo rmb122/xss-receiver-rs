@@ -22,7 +22,7 @@ mod tests {
     use super::*;
     use crate::dispatcher::script_engine::{create_context, evaluate_module};
 
-    #[tokio::test(flavor = "current_thread")]
+    #[tokio::test]
     async fn dns_request_is_readonly() {
         let (_runtime, context) = create_context().await;
         context

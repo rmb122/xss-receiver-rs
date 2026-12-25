@@ -1,26 +1,9 @@
 import assert from 'node:assert/strict'
-import { after, before, test } from 'node:test'
-import { chromium } from 'playwright-core'
-import { preview } from 'vite'
+import { test } from 'node:test'
+import { ok, openPage } from './browser.mjs'
 
-let server
-let browser
-
-before(async () => {
-  server = await preview({ configFile: false, preview: { host: '127.0.0.1', port: 0 } })
-  browser = await chromium.launch()
-})
-
-after(async () => {
-  await browser?.close()
-  await server?.close()
-})
-
-async function openPage(t, user) {
-  const page = await browser.newPage({ baseURL: server.resolvedUrls.local[0] })
-  t.after(() => page.close())
-  const ok = (payload) => ({ json: { code: 200, msg: null, payload } })
-  await page.route('**/api/system/user/current', (route) => route.fulfill(ok(user)))
+async function openSystem(t, user) {
+  const page = await openPage(t, user)
   await page.route('**/api/system/user', (route) => route.fulfill(ok([])))
   await page.route('**/api/system/token', (route) => route.fulfill(ok([])))
   await page.route('**/api/webhook', (route) => route.fulfill(ok([])))
@@ -30,7 +13,7 @@ async function openPage(t, user) {
 }
 
 test('the admin can reach system management tabs and download the skill at 880px', async (t) => {
-  const page = await openPage(t, { id: 1, username: 'admin' })
+  const page = await openSystem(t)
   await page.setViewportSize({ width: 880, height: 720 })
   await page.goto('#/webhooks')
   await page.getByRole('button', { name: '导航菜单' }).click()
@@ -59,7 +42,7 @@ test('the admin can reach system management tabs and download the skill at 880px
 })
 
 test('regular users can access system management but cannot open system logs', async (t) => {
-  const page = await openPage(t, { id: 2, username: 'regular-user' })
+  const page = await openSystem(t, { id: 2, username: 'regular-user' })
   let logRequests = 0
   page.on('request', (request) => {
     if (new URL(request.url()).pathname.endsWith('/api/system/logs')) logRequests++
@@ -78,7 +61,7 @@ test('regular users can access system management but cannot open system logs', a
 })
 
 test('switching system tabs does not animate the indicator back through the first tab', async (t) => {
-  const page = await openPage(t, { id: 1, username: 'admin' })
+  const page = await openSystem(t)
   await page.goto('#/system/tokens')
   const selectedTab = page.locator('[role="tab"][aria-selected="true"]')
   await selectedTab.filter({ hasText: 'Token 管理' }).waitFor()
@@ -120,11 +103,11 @@ test('switching system tabs does not animate the indicator back through the firs
 })
 
 test('the token form shows validation errors before submitting', async (t) => {
-  const page = await openPage(t, { id: 1, username: 'admin' })
+  const page = await openSystem(t)
   let submissions = 0
   await page.route('**/api/system/token', (route) => {
     if (route.request().method() === 'POST') submissions++
-    return route.fulfill({ json: { code: 200, msg: null, payload: [] } })
+    return route.fulfill(ok([]))
   })
   await page.goto('#/system/tokens')
   await page.getByRole('button', { name: '签发 token', exact: true }).click()

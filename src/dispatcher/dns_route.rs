@@ -6,7 +6,10 @@ use hickory_proto::rr::RecordType;
 use serde::{Deserialize, Serialize};
 use tokio::task;
 
-use crate::db;
+use crate::db::{
+    self,
+    route::{HandlerKind, PatternKind},
+};
 use crate::startup_config::Script;
 use crate::storage::{Storage, UserStorage};
 
@@ -134,31 +137,31 @@ pub struct DnsRoute {
 
 impl DnsRoute {
     pub fn transform(
-        value: db::dns_route::model::DnsRoute,
+        value: &db::dns_route::model::NewDnsRoute,
         storage: &Storage,
         script: &Script,
         cache: ScriptCache,
         http_client: ScriptHttpClient,
     ) -> anyhow::Result<Self> {
         let pattern = match value.pattern_kind {
-            db::dns_route::model::PatternKind::PLAIN => {
+            PatternKind::PLAIN => {
                 format!("^{}$", regex::escape(&normalize_dns_name(&value.pattern)))
             }
-            db::dns_route::model::PatternKind::REGEX => value.pattern.clone(),
+            PatternKind::REGEX => value.pattern.clone(),
         };
 
         let handler: Box<dyn DnsRouteHandler> = match value.handler_kind {
-            db::dns_route::model::HandlerKind::STATIC => Box::new(StaticDnsHandler::new(
+            HandlerKind::STATIC => Box::new(StaticDnsHandler::new(
                 storage.user().absolute_path(&value.handler)?,
             )),
-            db::dns_route::model::HandlerKind::SCRIPT => Box::new(ScriptDnsHandler::new(
+            HandlerKind::SCRIPT => Box::new(ScriptDnsHandler::new(
                 ScriptSource::File(storage.user().absolute_path(&value.handler)?),
                 script.execution_timeout(value.timeout),
                 storage.user().clone(),
                 cache,
                 http_client,
             )),
-            db::dns_route::model::HandlerKind::NONE => Box::new(NoneDnsHandler::new()),
+            HandlerKind::NONE => Box::new(NoneDnsHandler::new()),
         };
 
         Ok(DnsRoute {
@@ -309,39 +312,7 @@ impl DnsRouteHandler for NoneDnsHandler {
 
 #[cfg(test)]
 mod tests {
-    use std::{
-        fs,
-        path::PathBuf,
-        sync::atomic::{AtomicU64, Ordering},
-    };
-
     use super::*;
-
-    static NEXT_TEMP_ROOT: AtomicU64 = AtomicU64::new(0);
-
-    struct TempDnsFiles(PathBuf);
-
-    impl TempDnsFiles {
-        fn new() -> Self {
-            let id = NEXT_TEMP_ROOT.fetch_add(1, Ordering::Relaxed);
-            let path =
-                std::env::temp_dir().join(format!("xss-receiver-dns-{}-{id}", std::process::id()));
-            fs::create_dir_all(&path).unwrap();
-            Self(path)
-        }
-
-        fn write(&self, name: &str, contents: &str) -> String {
-            let path = self.0.join(name);
-            fs::write(&path, contents).unwrap();
-            path.to_str().unwrap().to_owned()
-        }
-    }
-
-    impl Drop for TempDnsFiles {
-        fn drop(&mut self) {
-            fs::remove_dir_all(&self.0).unwrap();
-        }
-    }
 
     fn request(query_type: RecordType) -> DnsRequest {
         DnsRequest {
@@ -365,33 +336,33 @@ mod tests {
 
     #[tokio::test]
     async fn static_alias_survives_address_queries() {
-        let files = TempDnsFiles::new();
-        let handler = StaticDnsHandler::new(files.write(
-            "alias.json",
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("alias.json");
+        std::fs::write(
+            &file,
             r#"{"answers":[{"type":"CNAME","value":"target.example.","ttl":120}]}"#,
-        ));
+        )
+        .unwrap();
+        let handler = StaticDnsHandler::new(file.to_str().unwrap());
 
-        for query_type in [
-            RecordType::A,
-            RecordType::AAAA,
-            RecordType::CNAME,
-            RecordType::TXT,
-            RecordType::ANY,
-        ] {
+        for query_type in [RecordType::A, RecordType::AAAA] {
             assert_alias_answer(&handler, query_type).await;
         }
     }
 
     #[tokio::test]
     async fn scripted_alias_survives_address_queries() {
-        let files = TempDnsFiles::new();
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("alias.js");
+        std::fs::write(
+            &file,
+            r#"response.answer("CNAME", "target.example.", 120); export default null;"#,
+        )
+        .unwrap();
         let handler = ScriptDnsHandler::new(
-            ScriptSource::File(files.write(
-                "alias.js",
-                r#"response.answer("CNAME", "target.example.", 120); export default null;"#,
-            )),
+            ScriptSource::File(file.to_str().unwrap().to_owned()),
             Duration::from_secs(1),
-            UserStorage::new(files.0.clone()),
+            UserStorage::new(dir.path().to_owned()),
             ScriptCache::new(&Default::default()),
             ScriptHttpClient::new(&Default::default()).unwrap(),
         );

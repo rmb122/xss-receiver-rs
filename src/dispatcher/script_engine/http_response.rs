@@ -236,7 +236,7 @@ mod tests {
         });
     }
 
-    #[tokio::test(flavor = "current_thread")]
+    #[tokio::test]
     async fn oversized_sparse_header_arrays_return_errors() {
         use crate::dispatcher::script_engine::{
             create_context, evaluate_module,
@@ -286,9 +286,9 @@ mod tests {
 
     #[test]
     fn binary_views_roundtrip_through_bindings() {
-        let root = std::env::temp_dir().join(format!("xss-bindings-{}", rand::random::<u64>()));
-        fs::create_dir_all(&root).unwrap();
-        let storage = UserStorage::new(root.clone());
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let storage = UserStorage::new(root.to_owned());
         let runtime = Runtime::new().unwrap();
         let context = Context::full(&runtime).unwrap();
         context.with(|ctx| {
@@ -348,15 +348,12 @@ mod tests {
                 ["a=1", "b=2"]
             );
         });
-        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
     fn temporary_file_response_survives_cleanup_and_excludes_other_body_writes() {
-        let root =
-            std::env::temp_dir().join(format!("xss-temp-response-{}", rand::random::<u64>()));
-        fs::create_dir_all(&root).unwrap();
-        let temp = TempStorage::new(root.clone());
+        let dir = tempfile::tempdir().unwrap();
+        let temp = TempStorage::new(dir.path().to_owned());
         let chunk = temp.save(&[0xff, 0x00]).unwrap();
         let file = temp
             .merge_temp(&[chunk], chrono::TimeDelta::hours(1))
@@ -365,7 +362,7 @@ mod tests {
         let context = Context::full(&runtime).unwrap();
         context.with(|ctx| {
             let response = register_response_to_context(
-                &ctx, UserStorage::new(root.join("user")), temp, HeaderMap::new()
+                &ctx, UserStorage::new(dir.path().join("user")), temp, HeaderMap::new()
             ).unwrap();
             ctx.globals().set("id", file.file_id).unwrap();
             let excluded: bool = ctx.eval(r#"
@@ -374,7 +371,7 @@ mod tests {
                     .every(write => { try { write(); return false } catch (_) { return true } });
             "#).unwrap();
             assert!(excluded);
-            fs::remove_dir_all(&root).unwrap();
+            dir.close().unwrap();
             let ResponseBody::File(file) = &response.borrow().body else {
                 panic!("expected an open temporary file");
             };
@@ -386,10 +383,10 @@ mod tests {
 
     #[test]
     fn send_file_validates_paths_and_excludes_body_writes() {
-        let root = std::env::temp_dir().join(format!("xss-send-file-{}", rand::random::<u64>()));
-        fs::create_dir_all(&root).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
         fs::write(root.join("body"), b"file content").unwrap();
-        let storage = UserStorage::new(root.clone());
+        let storage = UserStorage::new(root.to_owned());
         let runtime = Runtime::new().unwrap();
         let context = Context::full(&runtime).unwrap();
         context.with(|ctx| {
@@ -444,6 +441,5 @@ mod tests {
                 matches!(&response.borrow().body, ResponseBody::Bytes(bytes) if bytes == b"text")
             );
         });
-        fs::remove_dir_all(root).unwrap();
     }
 }

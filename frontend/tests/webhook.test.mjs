@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict'
-import { after, before, test } from 'node:test'
-import { chromium } from 'playwright-core'
-import { preview } from 'vite'
+import { test } from 'node:test'
+import { ok, openPage } from './browser.mjs'
 
 const id = 1
 const slug = '0123456789abcdef'
@@ -11,29 +10,9 @@ const hook = {
   address: `https://example.com/${slug}`,
   handler_kind: 'STATIC',
 }
-let server
-let browser
-
-before(async () => {
-  server = await preview({ configFile: false, preview: { host: '127.0.0.1', port: 0 } })
-  browser = await chromium.launch()
-})
-
-after(async () => {
-  await browser?.close()
-  await server?.close()
-})
-
-function ok(payload) {
-  return { json: { code: 200, msg: null, payload } }
-}
 
 async function openWebhooks(t, item = hook) {
-  const page = await browser.newPage({ baseURL: server.resolvedUrls.local[0] })
-  t.after(() => page.close())
-  await page.route('**/api/system/user/current', (route) =>
-    route.fulfill(ok({ id: 1, username: 'admin' })),
-  )
+  const page = await openPage(t)
   await page.route('**/api/webhook', (route) => route.fulfill(ok([item])))
   await page.goto('#/webhooks')
   return page
@@ -51,20 +30,14 @@ test('dragging across the address on a narrow screen selects only the dragged te
   assert.ok(selected.startsWith('https://') && selected !== hook.address)
 })
 
-test('the webhook request dialog aligns its actions to the right', async (t) => {
-  const page = await openWebhooks(t)
-  await page.getByRole('button', { name: '申请地址' }).click()
-  const actions = page.getByRole('dialog').locator('.v-card-actions')
-  const row = await actions.boundingBox()
-  const cancel = await actions.getByRole('button', { name: '取消' }).boundingBox()
-  assert.ok(cancel.x > row.x + row.width / 2)
-})
-
-test('webhook creation fields stay separated on desktop and narrow screens', async (t) => {
+test('webhook creation keeps fields separated and actions right aligned', async (t) => {
   const page = await openWebhooks(t)
   await page.getByRole('button', { name: '申请地址' }).click()
   const dialog = page.getByRole('dialog')
-  await dialog.getByRole('button', { name: '取消', exact: true }).click({ trial: true })
+  const cancel = dialog.getByRole('button', { name: '取消', exact: true })
+  await cancel.click({ trial: true })
+  const row = await dialog.locator('.v-card-actions').boundingBox()
+  assert.ok((await cancel.boundingBox()).x > row.x + row.width / 2)
   for (const width of [1280, 390]) {
     await page.setViewportSize({ width, height: 844 })
     const fields = await dialog.locator('.v-field').evaluateAll((fields) =>
@@ -132,11 +105,19 @@ test('late list and detail responses cannot restore a released webhook', async (
   assert.equal(await page.getByText('编辑 HTTP Handler').count(), 0)
 })
 
-test('nullable webhook filters suggest null only for equality comparisons', async (t) => {
+const logs = '**/api/http_log?*'
+const emptyLogs = ok({ data: [], total: 0 })
+
+async function openWebhookLogs(t) {
   const page = await openWebhooks(t)
-  await page.route('**/api/http_log?*', (route) => route.fulfill(ok({ data: [], total: 0 })))
+  await page.route(logs, (route) => route.fulfill(emptyLogs))
   await page.getByTitle('查看日志').click()
   await page.getByText('暂无日志数据').waitFor()
+  return page
+}
+
+test('nullable webhook filters suggest null only for equality comparisons', async (t) => {
+  const page = await openWebhookLogs(t)
   const editor = page.locator('.filter-editor .monaco-editor')
   const suggestions = page.locator('.suggest-widget.visible')
   for (const [expression, expectsNull] of [
@@ -156,11 +137,7 @@ test('nullable webhook filters suggest null only for equality comparisons', asyn
 })
 
 test('reloading after a manual filter change requests the new webhook', async (t) => {
-  const page = await openWebhooks(t)
-  const logs = '**/api/http_log?*'
-  await page.route(logs, (route) => route.fulfill(ok({ data: [], total: 0 })))
-  await page.getByTitle('查看日志').click()
-  await page.getByText('暂无日志数据').waitFor()
+  const page = await openWebhookLogs(t)
   const next = 2
   await page.locator('.filter-editor .monaco-editor').click()
   await page.keyboard.press('ControlOrMeta+a')
@@ -173,12 +150,7 @@ test('reloading after a manual filter change requests the new webhook', async (t
 })
 
 test('refresh uses the restored webhook while the Back request is pending', async (t) => {
-  const page = await openWebhooks(t)
-  const logs = '**/api/http_log?*'
-  const empty = ok({ data: [], total: 0 })
-  await page.route(logs, (route) => route.fulfill(empty))
-  await page.getByTitle('查看日志').click()
-  await page.getByText('暂无日志数据').waitFor()
+  const page = await openWebhookLogs(t)
   await Promise.all([
     page.waitForResponse(logs),
     page.getByRole('link', { name: 'HTTP 日志' }).click(),
@@ -196,26 +168,19 @@ test('refresh uses the restored webhook while the Back request is pending', asyn
   const refresh = page.waitForRequest(logs)
   await page.getByRole('button', { name: '刷新', exact: true }).click()
   assert.equal(new URL((await refresh).url()).searchParams.get('filter'), `webhook_id = ${id}`)
-  await pending.fulfill(empty)
+  await pending.fulfill(emptyLogs)
 })
 
-test('the handler editor fills the dialog width below the settings', async (t) => {
-  const page = await openWebhooks(t)
-  await page.route('**/api/webhook/*', (route) => route.fulfill(ok({ ...hook, handler: '' })))
-  await page.getByTitle('编辑 Handler').click()
-  const dialog = page.getByRole('dialog')
-  const editor = dialog.locator('.monaco-editor').first()
-  const width = await dialog.locator('.v-card').evaluate((card) => card.clientWidth)
-  assert.equal(await editor.evaluate((el) => el.offsetWidth), width)
-})
-
-test('switching HTTP handler type keeps the settings field the same width', async (t) => {
+test('the HTTP handler fills the dialog and keeps settings aligned when switching type', async (t) => {
   const page = await openWebhooks(t)
   await page.route('**/api/webhook/*', (route) =>
     route.fulfill(ok({ ...hook, handler: '', content_type: 'text/plain' })),
   )
   await page.getByTitle('编辑 Handler').click()
   const dialog = page.getByRole('dialog')
+  const editor = dialog.locator('.monaco-editor').first()
+  const dialogWidth = await dialog.locator('.v-card').evaluate((card) => card.clientWidth)
+  assert.equal(await editor.evaluate((el) => el.offsetWidth), dialogWidth)
   const contentType = dialog.getByRole('textbox', { name: 'Content-Type' })
   const width = await contentType.evaluate((input) => input.offsetWidth)
   await dialog.locator('.v-select .v-field').click()

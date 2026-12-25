@@ -1,5 +1,5 @@
 use anyhow::{Result, ensure};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::db::log_filter::LogFilter;
 
@@ -25,17 +25,38 @@ pub struct LogQuery {
 
 impl LogQuery {
     pub fn filter(&self) -> Result<LogFilter> {
-        ensure!(self.page >= 1, "page must be greater than 0");
-        ensure!(
-            (1..=500).contains(&self.page_size),
-            "page_size must be between 1 and 500"
-        );
-        ensure!(
-            (self.page - 1).checked_mul(self.page_size).is_some(),
-            "page is too large"
-        );
+        validate_pagination(self.page, self.page_size)?;
         LogFilter::parse(self.filter.as_deref(), self.timezone.as_deref())
     }
+}
+
+#[derive(Deserialize, utoipa::IntoParams)]
+pub struct PaginatedRequest {
+    #[serde(default = "default_page")]
+    pub page: i64,
+    #[serde(default = "default_page_size")]
+    pub page_size: i64,
+}
+
+#[derive(Serialize, utoipa::ToSchema)]
+pub struct LogPage<T> {
+    pub data: Vec<T>,
+    pub total: i64,
+    pub page: i64,
+    pub page_size: i64,
+}
+
+pub fn validate_pagination(page: i64, page_size: i64) -> Result<()> {
+    ensure!(page >= 1, "page must be greater than 0");
+    ensure!(
+        (1..=500).contains(&page_size),
+        "page_size must be between 1 and 500"
+    );
+    ensure!(
+        (page - 1).checked_mul(page_size).is_some(),
+        "page is too large"
+    );
+    Ok(())
 }
 
 fn default_page() -> i64 {

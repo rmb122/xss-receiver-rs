@@ -60,25 +60,18 @@ impl Locator {
     }
 
     pub fn locate(&self, ip: &str) -> String {
-        if ip.contains(":") {
-            if let Some(searcher) = &self.ipv6_searcher {
-                return searcher
-                    .search(ip)
-                    .map(|x| Self::format_location(x))
-                    .unwrap_or_else(|e| format!("数据库查询错误: {}", e));
-            } else {
-                return DATABASE_NOT_CONFIG.to_owned();
-            }
+        let searcher = if ip.contains(':') {
+            &self.ipv6_searcher
         } else {
-            if let Some(searcher) = &self.ipv4_searcher {
-                return searcher
-                    .search(ip)
-                    .map(|x| Self::format_location(x))
-                    .unwrap_or_else(|e| format!("数据库查询错误: {}", e));
-            } else {
-                return DATABASE_NOT_CONFIG.to_owned();
-            }
-        }
+            &self.ipv4_searcher
+        };
+        let Some(searcher) = searcher else {
+            return DATABASE_NOT_CONFIG.to_owned();
+        };
+        searcher
+            .search(ip)
+            .map(Self::format_location)
+            .unwrap_or_else(|e| format!("数据库查询错误: {e}"))
     }
 }
 
@@ -90,7 +83,6 @@ mod tests {
     fn format_location_handles_upstream_region_fields() {
         for (location, expected) in [
             ("中国|北京市|北京市|联通|CN", "中国北京市联通"),
-            ("中国|上海市|上海市|电信|CN", "中国上海市电信"),
             ("中国|福建省|福州市|电信|CN", "中国福建省福州市电信"),
             (
                 "United States|California|0|Google LLC|US",

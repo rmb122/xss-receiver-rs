@@ -1,30 +1,17 @@
 import assert from 'node:assert/strict'
-import { after, before, test } from 'node:test'
-import { chromium } from 'playwright-core'
-import { preview } from 'vite'
+import { test } from 'node:test'
+import { ok, openPage } from './browser.mjs'
 
-let server
-let browser
-
-before(async () => {
-  server = await preview({ configFile: false, preview: { host: '127.0.0.1', port: 0 } })
-  browser = await chromium.launch()
-})
-
-after(async () => {
-  await browser?.close()
-  await server?.close()
-})
-
-const ok = (payload) => ({ json: { code: 200, msg: null, payload } })
-
-async function openPage(t) {
-  const page = await browser.newPage({ baseURL: server.resolvedUrls.local[0] })
-  t.after(() => page.close())
-  await page.route('**/api/system/user/current', (route) =>
-    route.fulfill(ok({ id: 1, username: 'admin' })),
+async function mockFiles(page, names, body = 'text') {
+  const entries = names.map((name) => ({ name, kind: 'file', size: body.length, modified_time: 0 }))
+  await page.route('**/api/file/list', (route) => route.fulfill(ok({ entries })))
+  await page.route('**/api/file/stat?*', (route) => {
+    const path = new URL(route.request().url()).searchParams.get('path')
+    return route.fulfill(ok(entries.find((file) => file.name === path)))
+  })
+  await page.route('**/api/file/download?*', (route) =>
+    route.fulfill({ contentType: 'text/plain', body }),
   )
-  return page
 }
 
 test('page headings stay aligned and their actions fit on desktop and narrow screens', async (t) => {
@@ -98,26 +85,17 @@ test('page headings stay aligned and their actions fit on desktop and narrow scr
 
 test('switching file tabs does not shift their text or icons', async (t) => {
   const page = await openPage(t)
-  const files = ['first.txt', 'second.txt'].map((name) => ({
-    name,
-    kind: 'file',
-    size: 4,
-    modified_time: 0,
-  }))
-  await page.route('**/api/file/list', (route) => route.fulfill(ok({ entries: files })))
-  await page.route('**/api/file/stat?*', (route) => route.fulfill(ok(files[0])))
-  await page.route('**/api/file/download?*', (route) =>
-    route.fulfill({ contentType: 'text/plain', body: 'text' }),
-  )
+  const files = ['first.txt', 'second.txt']
+  await mockFiles(page, files)
   await page.goto('#/files')
   for (const file of files) {
-    await page.locator('.explorer-pane').getByText(file.name, { exact: true }).dblclick()
-    await page.locator('.tab.active').getByText(file.name, { exact: true }).waitFor()
+    await page.locator('.explorer-pane').getByText(file, { exact: true }).dblclick()
+    await page.locator('.tab.active').getByText(file, { exact: true }).waitFor()
   }
   await page.evaluate(() => document.fonts.ready)
   const positions = []
   for (const file of files) {
-    await page.locator('.tab').getByText(file.name, { exact: true }).click()
+    await page.locator('.tab').getByText(file, { exact: true }).click()
     positions.push(
       await page.locator('.tab-strip').evaluate((strip) => ({
         height: strip.getBoundingClientRect().height,
@@ -131,33 +109,57 @@ test('switching file tabs does not shift their text or icons', async (t) => {
   assert.deepEqual(positions[0], positions[1])
 })
 
+const routeFields = {
+  pattern_kind: 'PLAIN',
+  handler_kind: 'SCRIPT',
+  handler: 'handler.js',
+  catalog: 'default',
+  priority: 0,
+  write_log: true,
+  comment: '',
+}
+const savedRoute = { ...routeFields, id: 1, timeout: 0, create_time: '2026-12-24T09:00:00Z' }
+
+test('switching route pages keeps grouping and updates specific to each protocol', async (t) => {
+  const page = await openPage(t)
+  await page.route('**/api/file/list_all', (route) => route.fulfill(ok({ files: [] })))
+  for (const [protocol, pattern, idKey] of [
+    ['http', '/status', 'http_route_id'],
+    ['dns', 'example.com', 'route_id'],
+  ]) {
+    const endpoint = '/api/' + protocol + '_route'
+    const item = { ...savedRoute, pattern }
+    await page.route('**' + endpoint, (route) =>
+      route.fulfill(ok(route.request().method() === 'GET' ? [item] : item)),
+    )
+    await page.goto('#/' + protocol + '-routes')
+    await page.getByText(pattern, { exact: true }).waitFor()
+    await page.getByRole('button', { name: '平铺显示' }).click()
+    await page.getByRole('button', { name: '编辑路由' }).click()
+    const dialog = page.getByRole('dialog')
+    await dialog.getByRole('textbox', { name: '备注' }).fill(protocol)
+    const patch = page.waitForRequest((req) => req.method() === 'PATCH')
+    await dialog.getByRole('button', { name: '保存' }).click()
+    const request = await patch
+    assert.equal(new URL(request.url()).pathname, endpoint)
+    assert.deepEqual(request.postDataJSON(), {
+      ...routeFields,
+      pattern,
+      comment: protocol,
+      [idKey]: 1,
+    })
+    await dialog.waitFor({ state: 'hidden' })
+  }
+})
+
 test('a narrow file editor keeps its close and save actions visible with a long filename', async (t) => {
   const page = await openPage(t)
   const name = 'healthcheck-response-handler-for-staging-environment.hjs'
   await page.setViewportSize({ width: 320, height: 760 })
   await page.route('**/api/http_route', (route) =>
-    route.fulfill(
-      ok([
-        {
-          id: 1,
-          pattern_kind: 'PLAIN',
-          pattern: '/status',
-          handler_kind: 'SCRIPT',
-          handler: name,
-          catalog: '',
-          write_log: true,
-          timeout: 0,
-          create_time: '2026-12-24T09:00:00Z',
-        },
-      ]),
-    ),
+    route.fulfill(ok([{ ...savedRoute, pattern: '/status', handler: name }])),
   )
-  await page.route('**/api/file/stat?*', (route) =>
-    route.fulfill(ok({ name, kind: 'file', size: 4, modified_time: 0 })),
-  )
-  await page.route('**/api/file/download?*', (route) =>
-    route.fulfill({ contentType: 'text/plain', body: 'text' }),
-  )
+  await mockFiles(page, [name])
   await page.goto('#/http-routes')
   await page.getByRole('button', { name: '编辑 Handler 文件', exact: true }).click()
   const dialog = page.getByRole('dialog')
@@ -176,13 +178,8 @@ test('a narrow file editor keeps its close and save actions visible with a long 
 test('resizing the file workspace preserves room for the editor and its tab close button', async (t) => {
   const page = await openPage(t)
   const name = 'healthcheck-response-handler-for-staging-environment.txt'
-  const file = { name, kind: 'file', size: 4, modified_time: 0 }
   await page.addInitScript(() => localStorage.setItem('file-view-explorer-width', '1000'))
-  await page.route('**/api/file/list', (route) => route.fulfill(ok({ entries: [file] })))
-  await page.route('**/api/file/stat?*', (route) => route.fulfill(ok(file)))
-  await page.route('**/api/file/download?*', (route) =>
-    route.fulfill({ contentType: 'text/plain', body: 'text' }),
-  )
+  await mockFiles(page, [name])
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.goto('#/files')
   await page.locator('.explorer-pane').getByText(name, { exact: true }).dblclick()
@@ -209,13 +206,8 @@ test('a narrow file editor keeps completion labels visible and clickable', async
   const page = await openPage(t)
   const name = 'example.js'
   const body = 'const example = { value: 1 };\nexample.'
-  const file = { name, kind: 'file', size: body.length, modified_time: 0 }
   await page.setViewportSize({ width: 390, height: 844 })
-  await page.route('**/api/file/list', (route) => route.fulfill(ok({ entries: [file] })))
-  await page.route('**/api/file/stat?*', (route) => route.fulfill(ok(file)))
-  await page.route('**/api/file/download?*', (route) =>
-    route.fulfill({ contentType: 'text/plain', body }),
-  )
+  await mockFiles(page, [name], body)
   await page.goto('#/files')
   await page.locator('.explorer-pane').getByText(name, { exact: true }).dblclick()
   await page.locator('.editor-area .monaco-editor').getByRole('textbox').focus()

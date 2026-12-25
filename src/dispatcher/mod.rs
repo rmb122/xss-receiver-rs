@@ -21,7 +21,6 @@ mod script_timeout_tests {
         fs,
         path::{Path, PathBuf},
         process::{Command, Stdio},
-        sync::atomic::{AtomicU64, Ordering},
         thread,
         time::{Duration, Instant},
     };
@@ -44,27 +43,6 @@ mod script_timeout_tests {
 
     const CHILD_TEST: &str = "XSS_RECEIVER_TIMEOUT_TEST_CHILD";
     const CHILD_ROOT: &str = "XSS_RECEIVER_TIMEOUT_TEST_ROOT";
-    static NEXT_TEMP_ROOT: AtomicU64 = AtomicU64::new(0);
-
-    struct TempScriptRoot(PathBuf);
-
-    impl TempScriptRoot {
-        fn new() -> Self {
-            let id = NEXT_TEMP_ROOT.fetch_add(1, Ordering::Relaxed);
-            let path = std::env::temp_dir().join(format!(
-                "xss-receiver-handler-timeout-{}-{id}",
-                std::process::id()
-            ));
-            fs::create_dir_all(&path).unwrap();
-            Self(path)
-        }
-    }
-
-    impl Drop for TempScriptRoot {
-        fn drop(&mut self) {
-            fs::remove_dir_all(&self.0).unwrap();
-        }
-    }
 
     // A Tokio timeout cannot stop a stuck spawn_blocking worker, even during runtime
     // shutdown. Run each regression in a subprocess so a broken VM cannot hang cargo test.
@@ -76,11 +54,11 @@ mod script_timeout_tests {
             return;
         }
 
-        let root = TempScriptRoot::new();
+        let root = tempfile::tempdir().unwrap();
         let mut child = Command::new(std::env::current_exe().unwrap())
             .args(["--exact", test_name, "--nocapture"])
             .env(CHILD_TEST, test_name)
-            .env(CHILD_ROOT, &root.0)
+            .env(CHILD_ROOT, root.path())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()

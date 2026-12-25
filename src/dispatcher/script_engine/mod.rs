@@ -193,109 +193,59 @@ pub fn register_dns_vars_to_context(
 
 #[cfg(test)]
 mod tests {
-    use std::{
-        fs,
-        path::{Path, PathBuf},
-        sync::atomic::{AtomicU64, Ordering},
-    };
+    use std::{fs, time::Duration};
 
     use serde_json::json;
+    use tempfile::TempDir;
 
     use super::{
         create_context, create_module_context, evaluate_module, evaluate_module_from_path,
     };
 
-    static NEXT_TEMP_ROOT: AtomicU64 = AtomicU64::new(0);
-
-    struct TempModuleRoot {
-        path: PathBuf,
+    fn write_module(root: &TempDir, path: &str, source: impl AsRef<[u8]>) {
+        let path = root.path().join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, source).unwrap();
     }
 
-    impl TempModuleRoot {
-        fn new() -> Self {
-            let id = NEXT_TEMP_ROOT.fetch_add(1, Ordering::Relaxed);
-            let path = std::env::temp_dir()
-                .join(format!("xss-receiver-modules-{}-{id}", std::process::id()));
-            fs::create_dir_all(&path).unwrap();
-            Self { path }
-        }
-
-        fn path(&self) -> &Path {
-            &self.path
-        }
-
-        fn write(&self, path: &str, source: &str) {
-            self.write_bytes(path, source.as_bytes());
-        }
-
-        fn write_bytes(&self, path: &str, source: &[u8]) {
-            let path = self.path.join(path);
-            fs::create_dir_all(path.parent().unwrap()).unwrap();
-            fs::write(path, source).unwrap();
-        }
+    async fn run_module(source: &str) -> Result<serde_json::Value, super::ScriptError> {
+        let (_runtime, context) = create_context().await;
+        evaluate_module(source, &context).await
     }
 
-    impl Drop for TempModuleRoot {
-        fn drop(&mut self) {
-            fs::remove_dir_all(&self.path).unwrap();
-        }
-    }
-
-    fn run_module(source: &str) -> Result<serde_json::Value, super::ScriptError> {
-        tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .unwrap()
-            .block_on(async {
-                let (_runtime, context) = create_context().await;
-                evaluate_module(source, &context).await
-            })
-    }
-
-    fn run_storage_module(
-        root: &TempModuleRoot,
+    async fn run_storage_module(
+        root: &TempDir,
         entry_path: &str,
         source: &str,
     ) -> Result<serde_json::Value, super::ScriptError> {
-        root.write(entry_path, source);
+        write_module(root, entry_path, source);
         let entry_path = fs::canonicalize(root.path().join(entry_path)).unwrap();
-        tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .unwrap()
-            .block_on(async {
-                let (_runtime, context) = create_module_context(root.path()).await.unwrap();
-                evaluate_module_from_path(
-                    source,
-                    &entry_path,
-                    &context,
-                    std::time::Duration::from_secs(5),
-                )
-                .await
-            })
+        let (_runtime, context) = create_module_context(root.path()).await.unwrap();
+        evaluate_module_from_path(source, &entry_path, &context, Duration::from_secs(5)).await
     }
 
-    #[test]
-    fn top_level_await_exports_default_value() {
+    #[tokio::test]
+    async fn top_level_await_exports_default_value() {
         let value = run_module(
             r#"
                 const answer = await Promise.resolve(42);
                 export default { answer };
             "#,
         )
+        .await
         .unwrap();
 
         assert_eq!(value, json!({ "answer": 42 }));
     }
 
-    #[test]
-    fn missing_default_export_returns_null() {
-        let value = run_module("await Promise.resolve();").unwrap();
+    #[tokio::test]
+    async fn missing_default_export_returns_null() {
+        let value = run_module("await Promise.resolve();").await.unwrap();
         assert_eq!(value, serde_json::Value::Null);
     }
 
-    #[test]
-    fn default_export_serializes_nested_object_and_array_proxies() {
+    #[tokio::test]
+    async fn default_export_serializes_nested_object_and_array_proxies() {
         let value = run_module(
             r#"
                 const item = new Proxy({ value: 42 }, {});
@@ -303,6 +253,7 @@ mod tests {
                 export default { items, item };
             "#,
         )
+        .await
         .unwrap();
         assert_eq!(
             value,
@@ -310,8 +261,8 @@ mod tests {
         );
     }
 
-    #[test]
-    fn default_export_uses_original_json_serializer_and_standard_json_rules() {
+    #[tokio::test]
+    async fn default_export_uses_original_json_serializer_and_standard_json_rules() {
         let value = run_module(
             r#"
                 JSON.stringify = () => '"replaced"';
@@ -322,38 +273,50 @@ mod tests {
                 export default result;
             "#,
         )
+        .await
         .unwrap();
         assert_eq!(value, json!({ "value": 42, "values": [null, null, null] }));
     }
 
-    #[test]
-    fn default_export_rejects_cycles_bigints_and_revoked_proxies() {
+    #[tokio::test]
+    async fn default_export_rejects_cycles_bigints_and_revoked_proxies() {
         for source in [
             "const x = {}; x.self = x; export default x;",
             "export default { value: 1n };",
             "const { proxy, revoke } = Proxy.revocable({}, {}); revoke(); export default proxy;",
         ] {
-            assert!(run_module(source).is_err());
+            assert!(run_module(source).await.is_err());
         }
     }
 
-    #[test]
-    fn rejected_top_level_await_is_an_error() {
-        let error = run_module("await Promise.reject(new Error('failed'));").unwrap_err();
+    #[tokio::test]
+    async fn rejected_top_level_await_is_an_error() {
+        let error = run_module("await Promise.reject(new Error('failed'));")
+            .await
+            .unwrap_err();
         assert!(error.to_string().contains("failed"));
     }
 
-    #[test]
-    fn imports_are_rejected_by_idle_loader() {
-        assert!(run_module("import value from './other.js'; export default value;").is_err());
-        assert!(run_module("await import('./other.js'); export default null;").is_err());
+    #[tokio::test]
+    async fn imports_are_rejected_by_idle_loader() {
+        assert!(
+            run_module("import value from './other.js'; export default value;")
+                .await
+                .is_err()
+        );
+        assert!(
+            run_module("await import('./other.js'); export default null;")
+                .await
+                .is_err()
+        );
     }
 
-    #[test]
-    fn storage_modules_support_relative_and_root_imports() {
-        let root = TempModuleRoot::new();
-        root.write("shared/base.js", "export const base = 40;");
-        root.write(
+    #[tokio::test]
+    async fn storage_modules_support_relative_and_root_imports() {
+        let root = tempfile::tempdir().unwrap();
+        write_module(&root, "shared/base.js", "export const base = 40;");
+        write_module(
+            &root,
             "handlers/lib/helper.hjs",
             r#"
                 import { base } from "shared/base.js";
@@ -369,15 +332,17 @@ mod tests {
                 export default { answer: helper + 1 };
             "#,
         )
+        .await
         .unwrap();
 
         assert_eq!(value, json!({ "answer": 42 }));
     }
 
-    #[test]
-    fn dynamic_import_waits_for_dependency_top_level_await() {
-        let root = TempModuleRoot::new();
-        root.write(
+    #[tokio::test]
+    async fn dynamic_import_waits_for_dependency_top_level_await() {
+        let root = tempfile::tempdir().unwrap();
+        write_module(
+            &root,
             "shared/dynamic.djs",
             r#"
                 const value = await Promise.resolve(42);
@@ -393,23 +358,25 @@ mod tests {
                 export default { value: dependency.value };
             "#,
         )
+        .await
         .unwrap();
 
         assert_eq!(value, json!({ "value": 42 }));
     }
 
-    #[test]
-    fn static_import_graph_shares_one_module_instance() {
-        let root = TempModuleRoot::new();
-        root.write(
+    #[tokio::test]
+    async fn static_import_graph_shares_one_module_instance() {
+        let root = tempfile::tempdir().unwrap();
+        write_module(
+            &root,
             "once.js",
             r#"
                 globalThis.moduleRuns = (globalThis.moduleRuns || 0) + 1;
                 export const runs = globalThis.moduleRuns;
             "#,
         );
-        root.write("left.js", "export { runs } from './once.js';");
-        root.write("right.js", "export { runs } from './once.js';");
+        write_module(&root, "left.js", "export { runs } from './once.js';");
+        write_module(&root, "right.js", "export { runs } from './once.js';");
 
         let value = run_storage_module(
             &root,
@@ -420,65 +387,56 @@ mod tests {
                 export default { leftRuns, rightRuns, total: globalThis.moduleRuns };
             "#,
         )
+        .await
         .unwrap();
 
         assert_eq!(value, json!({ "leftRuns": 1, "rightRuns": 1, "total": 1 }));
     }
 
-    #[test]
-    fn imported_extension_does_not_change_the_calling_context() {
-        let root = TempModuleRoot::new();
-        root.write("dns-helper.djs", "export default runtimeKind;");
+    #[tokio::test]
+    async fn imported_extension_does_not_change_the_calling_context() {
+        let root = tempfile::tempdir().unwrap();
+        write_module(&root, "dns-helper.djs", "export default runtimeKind;");
         let source = r#"
             import runtimeKind from "./dns-helper.djs";
             export default runtimeKind;
         "#;
-        root.write("main.hjs", source);
+        write_module(&root, "main.hjs", source);
 
         let entry_path = fs::canonicalize(root.path().join("main.hjs")).unwrap();
-        let value = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .unwrap()
-            .block_on(async {
-                let (_runtime, context) = create_module_context(root.path()).await.unwrap();
-                context
-                    .with(|ctx| ctx.globals().set("runtimeKind", "http"))
-                    .await
-                    .unwrap();
-                evaluate_module_from_path(
-                    source,
-                    &entry_path,
-                    &context,
-                    std::time::Duration::from_secs(5),
-                )
+        let (_runtime, context) = create_module_context(root.path()).await.unwrap();
+        context
+            .with(|ctx| ctx.globals().set("runtimeKind", "http"))
+            .await
+            .unwrap();
+        let value =
+            evaluate_module_from_path(source, &entry_path, &context, Duration::from_secs(5))
                 .await
-                .unwrap()
-            });
+                .unwrap();
 
         assert_eq!(value, json!("http"));
     }
 
     #[tokio::test]
     async fn inline_entry_can_import_a_stored_webhook_js() {
-        let root = TempModuleRoot::new();
-        root.write("webhook.js", "export const value = 42;");
+        let root = tempfile::tempdir().unwrap();
+        write_module(&root, "webhook.js", "export const value = 42;");
         let entry = super::ScriptSource::Inline(
             r#"import { value } from "./webhook.js"; export default value;"#.into(),
         );
         let (code, name) = entry.load().await.unwrap();
         let (_runtime, context) = create_module_context(root.path()).await.unwrap();
-        let result =
-            evaluate_module_from_path(&code, &name, &context, std::time::Duration::from_secs(1))
-                .await
-                .unwrap();
+        let result = evaluate_module_from_path(&code, &name, &context, Duration::from_secs(1))
+            .await
+            .unwrap();
         assert_eq!(result, json!(42));
     }
 
-    #[test]
-    fn entry_module_is_registered_for_cycles() {
-        let root = TempModuleRoot::new();
-        root.write(
+    #[tokio::test]
+    async fn entry_module_is_registered_for_cycles() {
+        let root = tempfile::tempdir().unwrap();
+        write_module(
+            &root,
             "dep.js",
             r#"
                 import { fromMain } from "./main.hjs";
@@ -495,37 +453,38 @@ mod tests {
                 export default fromDependency();
             "#,
         )
+        .await
         .unwrap();
 
         assert_eq!(value, json!("main-dependency"));
     }
 
-    #[test]
-    fn new_context_reloads_changed_dependencies() {
-        let root = TempModuleRoot::new();
+    #[tokio::test]
+    async fn new_context_reloads_changed_dependencies() {
+        let root = tempfile::tempdir().unwrap();
         let entry = r#"
             import value from "./dependency.js";
             export default value;
         "#;
 
-        root.write("dependency.js", "export default 1;");
+        write_module(&root, "dependency.js", "export default 1;");
         assert_eq!(
-            run_storage_module(&root, "main.hjs", entry).unwrap(),
+            run_storage_module(&root, "main.hjs", entry).await.unwrap(),
             json!(1)
         );
 
-        root.write("dependency.js", "export default 2;");
+        write_module(&root, "dependency.js", "export default 2;");
         assert_eq!(
-            run_storage_module(&root, "main.hjs", entry).unwrap(),
+            run_storage_module(&root, "main.hjs", entry).await.unwrap(),
             json!(2)
         );
     }
 
-    #[test]
-    fn storage_module_errors_include_resolution_and_parse_failures() {
-        let root = TempModuleRoot::new();
-        let outside = TempModuleRoot::new();
-        outside.write("secret.js", "export default 42;");
+    #[tokio::test]
+    async fn storage_module_errors_include_resolution_and_parse_failures() {
+        let root = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        write_module(&outside, "secret.js", "export default 42;");
         let outside_name = outside.path().file_name().unwrap().to_str().unwrap();
 
         let traversal = run_storage_module(
@@ -533,6 +492,7 @@ mod tests {
             "handlers/main.hjs",
             &format!("import '../../{outside_name}/secret.js'; export default null;"),
         )
+        .await
         .unwrap_err();
         assert!(traversal.to_string().contains("outside the module root"));
 
@@ -545,43 +505,25 @@ mod tests {
             .unwrap();
             let escape =
                 run_storage_module(&root, "main.hjs", "export { default } from './escape.js';")
+                    .await
                     .unwrap_err();
             assert!(escape.to_string().contains("outside the module root"));
         }
 
-        let missing = run_storage_module(
-            &root,
-            "main.hjs",
-            "import './missing.js'; export default null;",
-        )
-        .unwrap_err();
-        assert!(missing.to_string().contains("could not open file"));
-
-        root.write("broken.js", "export const = 1;");
-        let syntax = run_storage_module(
-            &root,
-            "main.hjs",
-            "import './broken.js'; export default null;",
-        )
-        .unwrap_err();
-        assert!(syntax.to_string().contains("could not parse module"));
-
-        root.write_bytes("invalid.js", &[0xff]);
-        let encoding = run_storage_module(
-            &root,
-            "main.hjs",
-            "import './invalid.js'; export default null;",
-        )
-        .unwrap_err();
-        assert!(encoding.to_string().contains("could not parse module"));
-
-        root.write("throws.js", "throw new Error('dependency failed');");
-        let execution = run_storage_module(
-            &root,
-            "main.hjs",
-            "import './throws.js'; export default null;",
-        )
-        .unwrap_err();
-        assert!(execution.to_string().contains("dependency failed"));
+        write_module(&root, "broken.js", "export const = 1;");
+        write_module(&root, "invalid.js", [0xff]);
+        write_module(&root, "throws.js", "throw new Error('dependency failed');");
+        for (file, message) in [
+            ("missing.js", "could not open file"),
+            ("broken.js", "could not parse module"),
+            ("invalid.js", "could not parse module"),
+            ("throws.js", "dependency failed"),
+        ] {
+            let source = format!("import './{file}'; export default null;");
+            let error = run_storage_module(&root, "main.hjs", &source)
+                .await
+                .unwrap_err();
+            assert!(error.to_string().contains(message), "{file}: {error}");
+        }
     }
 }

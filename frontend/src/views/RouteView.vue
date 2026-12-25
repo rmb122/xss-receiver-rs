@@ -1,7 +1,7 @@
 <template>
   <v-container fluid>
     <v-card>
-      <PageHeader title="DNS 路由" icon="mdi-routes">
+      <PageHeader :title="`${protocol} 路由`" icon="mdi-routes">
         <v-btn color="primary" variant="tonal" prepend-icon="mdi-refresh" @click="fetchRoutes"
           >刷新</v-btn
         >
@@ -9,11 +9,13 @@
           color="primary"
           variant="tonal"
           prepend-icon="mdi-format-list-group"
-          @click="toggleGroupBy"
+          @click="groupByEnabled = !groupByEnabled"
         >
           {{ groupByEnabled ? '平铺显示' : '分组显示' }}
         </v-btn>
-        <v-btn color="primary" prepend-icon="mdi-plus" @click="openCreateDialog"> 新建路由 </v-btn>
+        <v-btn color="primary" prepend-icon="mdi-plus" @click="openCreateDialog()">
+          新建路由
+        </v-btn>
       </PageHeader>
 
       <v-data-table
@@ -27,14 +29,7 @@
         hide-default-footer
       >
         <template v-slot:group-header="{ item, columns, toggleGroup, isGroupOpen }">
-          <template
-            :ref="
-              (_el) => {
-                groupHeaders[item.value] = { item, toggleGroup, isGroupOpen }
-              }
-            "
-          />
-          <tr>
+          <tr :key="item.id" @vue:mounted="!isGroupOpen(item) && toggleGroup(item)">
             <td :colspan="columns.length" class="bg-grey-lighten-4">
               <div class="d-flex align-center py-2">
                 <v-btn
@@ -53,7 +48,7 @@
                   size="small"
                   variant="text"
                   color="primary"
-                  @click="openCreateDialogWithCatalog(item.value)"
+                  @click="openCreateDialog(item.value)"
                 >
                   <v-icon>mdi-plus</v-icon>
                   <v-tooltip activator="parent" location="top">在此分类下新建路由</v-tooltip>
@@ -117,7 +112,6 @@
       </v-data-table>
     </v-card>
 
-    <!-- 创建/编辑对话框 -->
     <v-dialog v-model="dialogVisible" max-width="600">
       <v-card>
         <v-card-title>{{ isEditing ? '编辑路由' : '新建路由' }}</v-card-title>
@@ -131,8 +125,8 @@
           />
           <v-text-field
             v-model="form.pattern"
-            label="匹配域名"
-            :placeholder="form.pattern_kind === 'PLAIN' ? 'example.com' : '.*\\.example\\.com'"
+            :label="patternLabel"
+            :placeholder="patternExamples[form.pattern_kind]"
             variant="outlined"
             density="compact"
           />
@@ -197,7 +191,6 @@
 
     <ConfirmDialog ref="confirmDialog" />
 
-    <!-- Handler 文件编辑器 -->
     <FileEditorDialog
       v-model="handlerEditorDialog"
       :file-name="editingHandlerFile.name"
@@ -211,47 +204,45 @@
 
 <script setup lang="ts">
 import PageHeader from '@/components/PageHeader.vue'
-import { ref, computed, onMounted, nextTick } from 'vue'
+import { ref, computed, onMounted } from 'vue'
 import { useStorage } from '@vueuse/core'
-import { getAllDnsRoutes, createDnsRoute, updateDnsRoute, deleteDnsRoute } from '@/api/dnsRoute'
+import { routeApi } from '@/api/route'
 import { listAll } from '@/api/file'
 import { showSuccessToast } from '@/utils/toast'
 import { formatTime } from '@/utils/format'
 import { formatScriptTimeout } from '@/utils/duration'
-import { expandAllGroups } from '@/utils/table'
 import { useHandlerFileEditor } from '@/composables/useHandlerFileEditor'
 import ConfirmDialog from '@/components/ConfirmDialog.vue'
 import DurationField from '@/components/DurationField.vue'
 import FileEditorDialog from '@/components/file/FileEditorDialog.vue'
-import type { CreateDnsRouteRequest, DnsRoute, HandlerKind, PatternKind } from '@/types/dnsRoute'
+import type { Protocol } from '@/types/api'
+import type { Route, RouteForm, HandlerKind, PatternKind } from '@/types/route'
 import type { DataTableHeader } from 'vuetify'
-import type { Group } from 'vuetify/lib/components/VDataTable/composables/group.mjs'
 
-const ROUTE_GROUP_BY_KEY = 'XSS_RECEIVER_DNS_ROUTE_GROUP_BY'
+const { protocol } = defineProps<{ protocol: Protocol }>()
+const api = routeApi(protocol)
+const patternLabel = protocol === 'HTTP' ? '匹配路径' : '匹配域名'
+const patternExamples =
+  protocol === 'HTTP'
+    ? { PLAIN: '/path', REGEX: '^/.*$' }
+    : { PLAIN: 'example.com', REGEX: '.*\\.example\\.com' }
 
 const handlerKindOptions: HandlerKind[] = ['STATIC', 'SCRIPT', 'NONE']
 const patternKindOptions: PatternKind[] = ['PLAIN', 'REGEX']
 
-const routes = ref<DnsRoute[]>([])
+const routes = ref<Route[]>([])
 const loading = ref(false)
 const saving = ref(false)
 const dialogVisible = ref(false)
-const isEditing = ref(false)
 const editingId = ref<number | null>(null)
+const isEditing = computed(() => editingId.value !== null)
 const handlerOptions = ref<string[]>([])
 const handlerLoading = ref(false)
 const confirmDialog = ref<InstanceType<typeof ConfirmDialog>>()
 const timeoutField = ref<InstanceType<typeof DurationField>>()
-const groupByEnabled = useStorage(ROUTE_GROUP_BY_KEY, true, undefined, {
+const groupByEnabled = useStorage(`XSS_RECEIVER_${protocol}_ROUTE_GROUP_BY`, true, undefined, {
   listenToStorageChanges: false,
 })
-const groupHeaders = ref<
-  {
-    item: Group<any>
-    toggleGroup: (_: Group<any>) => void
-    isGroupOpen: (_: Group<any>) => boolean
-  }[]
->([])
 
 const {
   handlerEditorDialog,
@@ -262,12 +253,11 @@ const {
   handleSaveHandlerFileAndClose,
 } = useHandlerFileEditor()
 
-// 计算 headers，在分组模式下隐藏 catalog 列
 const computedHeaders = computed(() => {
   const headers: DataTableHeader[] = [
     { title: 'ID', key: 'id', width: '60px', align: 'center' },
     { title: '匹配方式', key: 'pattern_kind', width: '180px', align: 'center' },
-    { title: '匹配域名', key: 'pattern' },
+    { title: patternLabel, key: 'pattern' },
     { title: '处理方式', key: 'handler_kind', width: '150px', align: 'center' },
     { title: '处理文件', key: 'handler' },
     { title: '优先级', key: 'priority', width: '100px', align: 'center' },
@@ -286,40 +276,26 @@ const computedHeaders = computed(() => {
     },
   ]
 
-  // 只有在非分组模式下才显示 catalog 列
   if (!groupByEnabled.value) {
     headers.splice(4, 0, { title: '分类', key: 'catalog', width: '130px' })
   } else {
-    // 开启分组, 修改显示的名称
     headers.splice(0, 0, { title: '分类', key: 'data-table-group' })
   }
 
   return headers
 })
 
-// 从已有路由数据中提取不重复的分类值作为下拉选项
 const catalogOptions = computed(() => {
   const catalogs = routes.value.map((r) => r.catalog).filter((c) => c !== '')
   return [...new Set(catalogs)].sort()
 })
 
-const form = ref<CreateDnsRouteRequest>({
-  pattern_kind: 'PLAIN',
-  pattern: '',
-  priority: 0,
-  catalog: '',
-  handler_kind: 'STATIC',
-  handler: '',
-  write_log: true,
-  comment: '',
-})
-
-function resetForm() {
-  form.value = {
+function emptyForm(catalog = ''): RouteForm {
+  return {
     pattern_kind: 'PLAIN',
     pattern: '',
     priority: 0,
-    catalog: '',
+    catalog,
     handler_kind: 'STATIC',
     handler: '',
     write_log: true,
@@ -327,19 +303,21 @@ function resetForm() {
   }
 }
 
+const form = ref(emptyForm())
+
 async function fetchRoutes() {
   loading.value = true
   try {
-    routes.value = await getAllDnsRoutes()
-    nextTick(() => {
-      expandAllGroups(groupHeaders)
-    })
+    routes.value = await api.list()
   } finally {
     loading.value = false
   }
 }
 
-async function loadHandlerOptions() {
+async function openDialog(data: RouteForm, id: number | null) {
+  editingId.value = id
+  form.value = data
+  dialogVisible.value = true
   handlerLoading.value = true
   try {
     handlerOptions.value = await listAll()
@@ -348,39 +326,12 @@ async function loadHandlerOptions() {
   }
 }
 
-function openCreateDialog() {
-  isEditing.value = false
-  editingId.value = null
-  resetForm()
-  dialogVisible.value = true
-  loadHandlerOptions()
+function openCreateDialog(catalog = '') {
+  return openDialog(emptyForm(catalog), null)
 }
 
-function openCreateDialogWithCatalog(catalog: string) {
-  isEditing.value = false
-  editingId.value = null
-  resetForm()
-  form.value.catalog = catalog
-  dialogVisible.value = true
-  loadHandlerOptions()
-}
-
-function openEditDialog(route: DnsRoute) {
-  isEditing.value = true
-  editingId.value = route.id
-  form.value = {
-    pattern_kind: route.pattern_kind,
-    pattern: route.pattern,
-    priority: route.priority,
-    timeout: route.timeout || undefined,
-    catalog: route.catalog,
-    handler_kind: route.handler_kind,
-    handler: route.handler,
-    write_log: route.write_log,
-    comment: route.comment,
-  }
-  dialogVisible.value = true
-  loadHandlerOptions()
+function openEditDialog({ id, create_time: _, ...fields }: Route) {
+  return openDialog({ ...fields, timeout: fields.timeout || undefined }, id)
 }
 
 async function handleSave() {
@@ -392,11 +343,11 @@ async function handleSave() {
       catalog: form.value.catalog ?? '',
       handler: form.value.handler ?? '',
     }
-    if (isEditing.value && editingId.value !== null) {
-      await updateDnsRoute({ route_id: editingId.value, ...payload })
+    if (editingId.value !== null) {
+      await api.update(editingId.value, payload)
       showSuccessToast('路由更新成功')
     } else {
-      await createDnsRoute(payload)
+      await api.create(payload)
       showSuccessToast('路由创建成功')
     }
     dialogVisible.value = false
@@ -406,29 +357,19 @@ async function handleSave() {
   }
 }
 
-async function handleDelete(route: DnsRoute) {
+async function handleDelete(route: Route) {
   const confirmed = await confirmDialog.value!.open(
     '确认删除',
     `确定要删除路由 "${route.pattern}" 吗？`,
   )
   if (!confirmed) return
 
-  await deleteDnsRoute({ route_id: route.id })
+  await api.delete(route.id)
   showSuccessToast('路由删除成功')
   fetchRoutes()
 }
 
-// 切换分组显示
-function toggleGroupBy() {
-  groupByEnabled.value = !groupByEnabled.value
-  nextTick(() => {
-    expandAllGroups(groupHeaders)
-  })
-}
-
-onMounted(async () => {
-  await fetchRoutes()
-})
+onMounted(fetchRoutes)
 </script>
 
 <style scoped>

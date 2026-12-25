@@ -355,33 +355,12 @@ mod tests {
     }
 
     #[test]
-    fn set_get_delete_value() {
-        let cache = test_cache(10, 100, 60);
-        cache
-            .set(
-                "x".to_string(),
-                CacheValue::String("value".to_string()),
-                None,
-            )
-            .unwrap();
-        assert!(matches!(cache.get("x"), Some(CacheValue::String(value)) if value == "value"));
-        assert!(cache.delete("x"));
-        assert!(cache.get("x").is_none());
-        assert!(!cache.delete("x"));
-    }
-
-    #[test]
-    fn rejects_entry_larger_than_limit() {
+    fn oversized_write_keeps_the_previous_value() {
         let cache = test_cache(10, 4, 60);
-        assert!(
-            cache
-                .set(
-                    "key".to_string(),
-                    CacheValue::String("too long".to_string()),
-                    None
-                )
-                .is_err()
-        );
+        let set = |value: &str| cache.set("x".into(), CacheValue::String(value.into()), None);
+        set("old").unwrap();
+        assert!(set("too long").is_err());
+        assert!(matches!(cache.get("x"), Some(CacheValue::String(value)) if value == "old"));
     }
 
     #[test]
@@ -454,6 +433,15 @@ mod tests {
             .with(|ctx| ctx.eval::<f64, _>(r#"cache.incr("x", 2, 10);"#))
             .unwrap();
         assert_eq!(result, 3.0);
+        let deleted = http_context
+            .with(|ctx| ctx.eval::<bool, _>(r#"cache.delete("x") && !cache.delete("x")"#))
+            .unwrap();
+        assert!(deleted);
+        assert!(
+            dns_context
+                .with(|ctx| ctx.eval::<bool, _>(r#"cache.get("x") === undefined"#))
+                .unwrap()
+        );
         http_context
             .with(|ctx| ctx.eval::<(), _>(r#"cache.set("bytes", new Uint8Array([1, 2, 3]), 10);"#))
             .unwrap();

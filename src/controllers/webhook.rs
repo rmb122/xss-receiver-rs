@@ -228,7 +228,7 @@ mod tests {
     use crate::{
         controllers::{
             get_app_router,
-            test_support::{call, jwt, request, with_database},
+            test_support::{call, get_json, jwt, request, with_database},
         },
         db::schema::webhook,
         dispatcher::normalize_dns_name,
@@ -289,14 +289,10 @@ mod tests {
                 .listen
                 .clear();
             let disabled = get_app_router(ctx);
-            let meta = call(
-                &disabled,
-                request("GET", "/system/meta", &token, Value::Null),
-            )
-            .await?;
+            let meta = get_json(&disabled, "/system/meta", &token).await?;
             anyhow::ensure!(meta["payload"]["dns_enabled"] == false);
             anyhow::ensure!(meta["payload"]["public_domain"].is_null());
-            let list = call(&disabled, request("GET", "/webhook", &token, Value::Null)).await?;
+            let list = get_json(&disabled, "/webhook", &token).await?;
             anyhow::ensure!(
                 list["payload"][0]["id"] == id && list["payload"][0]["address"].is_null()
             );
@@ -360,16 +356,9 @@ mod tests {
                 .execute(&mut conn)
                 .await?;
             anyhow::ensure!(callback().await?.status() == 404);
-            let list = call(&app, request("GET", "/webhook", &token, Value::Null)).await?;
+            let list = get_json(&app, "/webhook", &token).await?;
             anyhow::ensure!(list["payload"] == json!([]));
             anyhow::ensure!(helper::delete_expired(&mut conn).await? == 1);
-            let query = format!("/http_log?filter=webhook_id%3D{id}");
-            let logs = call(&app, request("GET", &query, &token, Value::Null)).await?;
-            anyhow::ensure!(
-                logs["payload"]["total"] == 1
-                    && logs["payload"]["data"][0]["path"] == path
-                    && logs["payload"]["data"][0]["webhook_id"] == id
-            );
 
             let reused = call(
                 &app,
@@ -383,19 +372,16 @@ mod tests {
                 .set(webhook::slug.eq(&slug))
                 .execute(&mut conn)
                 .await?;
-            let detail = call(
-                &app,
-                request("GET", &format!("/webhook/{new_id}"), &token, Value::Null),
-            )
-            .await?;
+            let detail = get_json(&app, &format!("/webhook/{new_id}"), &token).await?;
             anyhow::ensure!(detail["payload"]["address"] == created["payload"]["address"]);
             anyhow::ensure!(detail["payload"].get("slug").is_none());
             anyhow::ensure!(callback().await?.status() == 200);
             for expected_id in [id, new_id] {
                 let query = format!("/http_log?filter=webhook_id%3D{expected_id}");
-                let logs = call(&app, request("GET", &query, &token, Value::Null)).await?;
+                let logs = get_json(&app, &query, &token).await?;
                 anyhow::ensure!(logs["payload"]["total"] == 1);
                 anyhow::ensure!(logs["payload"]["data"][0]["webhook_id"] == expected_id);
+                anyhow::ensure!(logs["payload"]["data"][0]["path"] == path);
             }
             let released = call(
                 &app,
