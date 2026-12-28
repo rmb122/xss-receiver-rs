@@ -17,7 +17,10 @@ use utoipa_axum::{router::OpenApiRouter, routes};
 use utoipa_swagger_ui::{Config, SwaggerUi};
 
 use crate::{
-    db::{dns_route::helper::get_all_dns_routes, http_route::helper::get_all_http_routes},
+    db::{
+        dns_route::{helper::get_all_dns_routes, model::NewDnsRoute},
+        http_route::{helper::get_all_http_routes, model::NewHttpRoute},
+    },
     dispatcher::{
         DnsDispatcher, DnsRoute, HttpDispatcher, HttpRoute, ScriptCache, ScriptHttpClient,
         resolve_dns_webhook, resolve_http_webhook,
@@ -109,9 +112,9 @@ impl Context {
                 get_all_http_routes(&mut conn)
                     .await?
                     .into_iter()
-                    .map(|x| {
+                    .map(|route| {
                         HttpRoute::transform(
-                            &x.fields,
+                            &NewHttpRoute::from(route),
                             &storage,
                             &config.script,
                             script_cache.clone(),
@@ -124,9 +127,9 @@ impl Context {
                 get_all_dns_routes(&mut conn)
                     .await?
                     .into_iter()
-                    .map(|x| {
+                    .map(|route| {
                         DnsRoute::transform(
-                            &x.fields,
+                            &NewDnsRoute::from(route),
                             &storage,
                             &config.script,
                             script_cache.clone(),

@@ -8,15 +8,20 @@ use crate::db::route::{HandlerKind, PatternKind};
 #[diesel(check_for_backend(diesel::pg::Pg))]
 pub struct DnsRoute {
     pub id: i32,
-    #[diesel(embed)]
-    #[serde(flatten)]
-    pub fields: NewDnsRoute,
+    pub pattern_kind: PatternKind,
+    pub pattern: String,
+    pub priority: i32,
+    pub timeout: i32,
+    pub catalog: String,
+    pub handler_kind: HandlerKind,
+    pub handler: String,
+    pub write_log: bool,
+    pub comment: String,
     pub create_time: chrono::DateTime<chrono::Utc>,
 }
 
-#[derive(Queryable, Selectable, Insertable, AsChangeset, Serialize, utoipa::ToSchema)]
+#[derive(Insertable, AsChangeset)]
 #[diesel(table_name = crate::db::schema::dns_route)]
-#[diesel(check_for_backend(diesel::pg::Pg))]
 pub struct NewDnsRoute {
     pub pattern_kind: PatternKind,
     pub pattern: String,
@@ -27,4 +32,20 @@ pub struct NewDnsRoute {
     pub handler: String,
     pub write_log: bool,
     pub comment: String,
+}
+
+impl From<DnsRoute> for NewDnsRoute {
+    fn from(route: DnsRoute) -> Self {
+        Self {
+            pattern_kind: route.pattern_kind,
+            pattern: route.pattern,
+            priority: route.priority,
+            timeout: route.timeout,
+            catalog: route.catalog,
+            handler_kind: route.handler_kind,
+            handler: route.handler,
+            write_log: route.write_log,
+            comment: route.comment,
+        }
+    }
 }

@@ -31,13 +31,15 @@ async fn compile_routes(
 ) -> anyhow::Result<DnsDispatcher> {
     let routes = helper::get_all_dns_routes(conn).await?;
     // Preserve priority tie-breaking: keep stored rows in ID order and append the change.
-    let fields = routes
-        .iter()
+    let routes = routes
+        .into_iter()
         .filter(|row| Some(row.id) != id)
-        .map(|row| &row.fields)
-        .chain(replacement);
+        .map(NewDnsRoute::from)
+        .collect::<Vec<_>>();
     DnsDispatcher::new(
-        fields
+        routes
+            .iter()
+            .chain(replacement)
             .map(|route| {
                 dispatcher::DnsRoute::transform(
                     route,
